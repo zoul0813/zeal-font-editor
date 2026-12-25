@@ -1,4 +1,5 @@
 #include "video.h"
+#include "window.h"
 #include <string.h>
 #include <zos_vfs.h>
 #include <zos_video.h>
@@ -8,47 +9,25 @@
 #define VIDEO_PAGE (VID_MEM_PHYS_ADDR_START >> 14)
 #define BITMAP_PAGE (VID_MEM_TILESET_ADDR >> 14)
 #define PAGE_BYTES 16384u
-static const __sfr __banked __at(0xf0) read_page0;
-static __sfr __at(0xf0) page0;
 static word original[256];
 static gfx_context gfx;
 byte display_index[256];
 
-/* The kernel lives in this window; no syscall may run until restored.
- * Sample IFF2 and keep its previous state, including nested DI callers. */
-static byte irq_lock(void) __naked {
-  __asm
-    ld a,i
-    di
-    ld a,#0
-    ret po
-    inc a
-    ret
-  __endasm;
-}
-static void transfer(byte page, word offset, void *buf, word length, byte write) {
-    byte irq = irq_lock(), saved = read_page0;
-    page0 = page;
-    if (write) memcpy((void *)offset, buf, length);
-    else memcpy(buf, (const void *)offset, length);
-    page0 = saved;
-    if (irq) __asm__("ei");
-}
 void capture_font(byte *dst) {
     for (word n = 0; n < 3072; n += 256)
-        transfer(VIDEO_PAGE, VID_MEM_FONT_OFFSET + n, dst + n, 256, 0);
+        window_copy(VIDEO_PAGE, VID_MEM_FONT_OFFSET + n, dst + n, 256, 0);
 }
 void span(word x, byte y, const byte *pixels, word width) {
     word address = (word)y * 320u + x;
     word offset = address & (PAGE_BYTES - 1), first = PAGE_BYTES - offset;
     byte page = BITMAP_PAGE + (address >> 14);
     if (first < width) {
-        transfer(page++, offset, (void *)pixels, first, 1);
+        window_copy(page++, offset, (void *)pixels, first, 1);
         width -= first;
         pixels += first;
         offset = 0;
     }
-    transfer(page, offset, (void *)pixels, width, 1);
+    window_copy(page, offset, (void *)pixels, width, 1);
 }
 static byte line[320];
 void box(word x, byte y, word w, byte h, byte ink) {
@@ -63,10 +42,10 @@ void outline(word x, byte y, word w, byte h, byte ink) {
 }
 void video_palette(const word *colors, byte exact) {
     static const word theme[] = {0x10c5, 0x21a9, 0x42ae, 0xef9e, 0x46f7, 0xfe67};
-    transfer(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, (void *)colors, 512, 1);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, (void *)colors, 512, 1);
     for (word i = 0; i < 256; ++i) display_index[i] = i;
     if (exact) return;
-    transfer(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)theme, sizeof(theme), 1);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)theme, sizeof(theme), 1);
     for (word i = BG; i < 256; ++i) {
         word best = 65535;
         for (word j = 0; j < BG; ++j) {
@@ -80,16 +59,16 @@ void video_palette(const word *colors, byte exact) {
 }
 void video_start(void) {
     byte border = BG;
-    transfer(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 0);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 0);
     gfx_enable_screen(0);
     gfx_initialize(ZVB_CTRL_VID_MODE_BITMAP_320_MODE, &gfx);
-    transfer(BITMAP_PAGE + 3, PAGE_BYTES - 1, &border, 1, 1);
+    window_copy(BITMAP_PAGE + 3, PAGE_BYTES - 1, &border, 1, 1);
     box(0, 0, 320, 200, BG);
     gfx_enable_screen(1);
 }
 void video_stop(void) {
     ioctl(DEV_STDOUT, CMD_RESET_SCREEN, 0);
-    transfer(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 1);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 1);
 }
 /* Original 5x7 UI lettering. Row masks, high bit on the left. */
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./:*[]?<>=";
