@@ -4,6 +4,7 @@
 #include <zos_sys.h>
 #include <zos_vfs.h>
 #include <zos_errors.h>
+#include "arcade16.inc"
 
 static uint8_t io_buffer[256];
 /* Two descriptors (active and staged), not two copies of unbanked art. */
@@ -135,6 +136,29 @@ static const char *game_palette(const char *ztp) {
     return 0;
 }
 
+static void starter_slot(uint16_t slot, uint8_t depth) {
+    uint16_t len = zts_stride(depth);
+    memset(io_buffer, 0, len);
+    if (slot < 32 || slot > 126) return;
+    if (depth == 1) {
+        memcpy(io_buffer, arcade_1bpp[slot - 32], 32);
+        return;
+    }
+    const uint8_t *src = arcade_1bpp[slot - 32];
+    uint16_t offset = 0;
+    uint8_t group = 8 / depth, remaining = group, out = 0;
+    for (uint8_t i = 0; i < 32; ++i) {
+        for (uint8_t bit = 128; bit; bit >>= 1) {
+            out = (out << depth) | !!(src[i] & bit);
+            if (!--remaining) {
+                io_buffer[offset++] = out;
+                remaining = group;
+                out = 0;
+            }
+        }
+    }
+}
+
 const char *doc_game(FontDoc *active, uint8_t depth, const char *zts, const char *ztp) {
     zos_dev_t fd = -1;
     zos_stat_t st;
@@ -152,7 +176,8 @@ const char *doc_game(FontDoc *active, uint8_t depth, const char *zts, const char
     staged.slots = count;
     memset(io_buffer, 0, sizeof(io_buffer));
     for (uint16_t i = 0; i < count; ++i) {
-        if (fd >= 0 && !read_exact(fd, io_buffer, stride)) return failed(fd, "ZTS READ FAILED");
+        if (fd < 0) starter_slot(i, depth);
+        else if (!read_exact(fd, io_buffer, stride)) return failed(fd, "ZTS READ FAILED");
         doc_write(&staged, i, io_buffer);
     }
     if (fd >= 0 && close(fd)) return failed(-1, "ZTS CLOSE FAILED");
