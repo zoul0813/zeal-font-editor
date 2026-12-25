@@ -1,0 +1,63 @@
+run 20000000
+tap Z
+run 650000
+tap F
+run 650000
+tap O
+run 650000
+tap N
+run 650000
+tap T
+run 650000
+tap PERIOD
+run 650000
+tap B
+run 650000
+tap I
+run 650000
+tap N
+run 650000
+tap ENTER
+run 650000
+run 25000000
+frame 1000000 launch.ppm
+tap 1
+run 65000000
+frame 1000000 text.ppm
+tap N
+run 65000000
+tap 2
+run 65000000
+frame 1000000 game.ppm
+tap P
+run 65000000
+frame 1000000 palette-2.ppm
+tap SPACE
+run 65000000
+frame 1000000 painted.ppm
+tap F3
+run 65000000
+frame 1000000 browser.ppm
+tap RIGHT
+run 65000000
+tap ESC
+run 1000000
+tap ESC
+run 65000000
+frame 1000000 cancel.ppm
+tap F3
+run 65000000
+tap RIGHT
+run 65000000
+tap ENTER
+run 20000000
+tap ENTER
+run 65000000
+frame 1000000 selected.ppm
+tap N
+run 20000000
+tap N
+run 65000000
+tap Q
+run 65000000
+frame 1000000 shell.ppm
