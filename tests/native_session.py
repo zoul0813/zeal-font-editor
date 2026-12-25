@@ -8,7 +8,7 @@ class NativeSession:
         self.proc = subprocess.Popen([
             'zeal-headless', '--isolated', '--rtc-start', '946684800', '--console',
             '--strict', '--format=jsonl', '--rom', str(rom), '--tf', str(tf),
-            '--map', str(root/'bin/zfont.map')], cwd=directory, text=True,
+            '--map', str(root/'bin/zfe.map')], cwd=directory, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.retries = 0
 
@@ -38,7 +38,7 @@ class NativeSession:
             raise RuntimeError((command, row))
         return row['data']
 
-    def boot(self, executable='ZFONT.BIN'):
+    def boot(self, executable='ZFE.BIN'):
         self.do('run 20000000')
         for c in executable:
             if c == ':':

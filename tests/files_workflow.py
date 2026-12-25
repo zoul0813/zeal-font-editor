@@ -42,7 +42,7 @@ def main():
     mixed4 = bytes((i ^ (i >> 7) ^ (i >> 14)) & 255 for i in range(65536))
     mixed8 = bytes(((i >> 5) + (i ^ (i >> 8)) * 9) & 255 for i in range(65536))
     pal = bytes(range(256)) + bytes(range(255, -1, -1))
-    with tempfile.TemporaryDirectory(prefix='zfont-io-') as directory:
+    with tempfile.TemporaryDirectory(prefix='zfe-io-') as directory:
         tmp = Path(directory)
         rom = tmp/'rom.img'
         subprocess.run(['zeal-stage', ROOT/'bin/filetest.bin', rom], check=True)

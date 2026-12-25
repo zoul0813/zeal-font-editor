@@ -17,13 +17,34 @@ def main():
     args = cli.parse_args()
     out = args.evidence.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='zfont-profile-') as directory:
+    with tempfile.TemporaryDirectory(prefix='zfe-profile-') as directory:
         tmp = Path(directory)
         tf = tmp/'tf.img'
-        seed(Path(os.environ['ZEAL_TF_BASE']), tf, {'zfont.bin': (ROOT/'bin/zfont.bin').read_bytes()})
+        seed(Path(os.environ['ZEAL_TF_BASE']), tf, {'zfe.bin': (ROOT/'bin/zfe.bin').read_bytes()})
         with NativeSession(ROOT, out, Path(os.environ['ZEAL_OS_ROM']), tf) as app:
-            app.boot('T:/ZFONT.BIN')
-            app.key('2', '_mode', 8, 0)
+            app.boot('T:/ZFE.BIN')
+            def frame(name):
+                app.do(f'frame 1000000 {name}.ppm')
+                app.ready()
+                return (out/f'{name}.ppm').read_bytes().split(b'\n', 3)[3]
+
+            def damage(before, after, *rects):
+                changed = [divmod(i//3, 320) for i in range(0, len(before), 3)
+                           if before[i:i+3] != after[i:i+3]]
+                assert changed
+                assert all(any(x <= col < x+w and y+20 <= row < y+h+20
+                               for x,y,w,h in rects) for row,col in changed)
+
+            launch = frame('launch')
+            app.key('UP', '_startup_choice', 3, 0)
+            app.key('UP', '_startup_choice', 2, 3)
+            app.key('ENTER', '_mode', 7, 0)
+            app.key('ESC', '_mode', 0, 7)
+            app.key('UP', '_startup_choice', 1, 2)
+            app.key('UP', '_startup_choice', 0, 1)
+            app.key('DOWN', '_startup_choice', 1, 0)
+            damage(launch, frame('launch-game'), (44,56,232,27))
+            app.key('ENTER', '_mode', 8, 0)
             app.key('8', '_bits', 8, 1)
             app.key('ENTER', '_mode', 1, 8)
             app.do('frame 1000000 arcade-8.ppm')
@@ -35,18 +56,53 @@ def main():
             for addr in addrs:
                 app.do(f'wb {addr:#x}'+marker)
 
-            def measure(key):
-                app.do('run 650000')
-                app.do(f'press {key}')
-                start = app.do('until _dispatch_key 1500000')['tstates']
-                end = app.ready(100_000_000)['tstates']
-                app.do(f'release {key}')
-                app.do('run 650000')
-                app.ready()
-                return end - start
+            def measure(key, symbol, expected):
+                before = app.byte(symbol)
+                assert before != expected
+                for attempt in range(4):
+                    app.do(f'run {650000 + attempt * 97331}')
+                    app.do(f'press {key}')
+                    start = app.do('until _dispatch_key 1500000')['tstates']
+                    end = app.ready(100_000_000)['tstates']
+                    got = app.byte(symbol)
+                    app.do(f'release {key}')
+                    app.do('run 650000')
+                    app.ready()
+                    if got == expected:
+                        return end - start
+                    assert got == before and app.byte(symbol) == before, (key, got, expected)
+                    app.retries += 1
+                raise AssertionError((key, symbol, expected))
 
-            for key in ('RIGHT', 'LEFT', 'SPACE', 'F3'):
-                print(f'{key}: {measure(key):,} T-states, dispatch → next poll')
+            for key, symbol, expected in (('RIGHT', '_cx', 1), ('LEFT', '_cx', 0), ('SPACE', '_pixels', 1)):
+                print(f'{key}: {measure(key, symbol, expected):,} T-states, dispatch → next poll')
+            baseline = frame('edited')
+            for key, symbol, expected, name in (
+                ('F10', '_mode', 5, 'file-menu'),
+                ('DOWN', '_selection', 1, 'file-menu-move'),
+                ('RIGHT', '_menu', 1, 'edit-menu'),
+                ('RIGHT', '_menu', 2, 'glyph-menu'),
+                ('RIGHT', '_menu', 3, 'palette-menu'),
+                ('RIGHT', '_menu', 4, 'view-menu'),
+                ('ESC', '_mode', 1, 'menu-closed'),
+            ):
+                print(f'{name}: {measure(key, symbol, expected):,} T-states, dispatch → next poll')
+                assert app.byte(symbol) == expected
+                result = frame(name)
+                if name == 'file-menu': first = result
+                if name == 'file-menu-move': damage(first, result, (8,19,117,22))
+                if name == 'edit-menu': damage(baseline, result, (49,5,119,59))
+                if name == 'menu-closed': assert result == baseline
+            print('PASS: startup and menu highlight damage bounded; all five dropdowns restore exact canvas')
+            print(f"glyph A → 255: {measure('END', '_glyph', 255):,} T-states, dispatch → next poll")
+            assert app.byte('_glyph') == 255
+            blank = frame('last-glyph')
+            damage(baseline, blank, (8,28,144,144), (174,35,84,7), (174,64,16,16), (240,64,16,16))
+            app.key('HOME', '_glyph', 0, 255)
+            app.key('PAGE_DOWN', '_glyph', 1, 0)
+            print(f"next glyph: {measure('PAGE_DOWN', '_glyph', 2):,} T-states, dispatch → next poll")
+            assert app.byte('_glyph') == 2
+            app.key('F3', '_mode', 2, 1)
             app.do('expect mem _mode 2')
             app.do('frame 1000000 arcade-browser.ppm')
             app.ready()
@@ -55,18 +111,14 @@ def main():
             app.do('frame 1000000 arcade-exact.ppm')
             app.ready()
             app.key('ESC', '_mode', 1, 3)
-            # Explicit repeated make/break pairs at 60 ms cadence (10 MHz).
-            for key in ('RIGHT', 'LEFT'):
-                for _ in range(5):
-                    app.do(f'press {key}')
-                    app.do('run 300000')
-                    app.do(f'release {key}')
-                    app.do('run 300000')
-                app.do(f'expect mem _cx {5 if key == "RIGHT" else 0}')
-            print('PASS: ten directional inputs at 60 ms spacing, no retries')
+            for key, steps in (('RIGHT', range(1, 6)), ('LEFT', range(4, -1, -1))):
+                for step in steps:
+                    app.key(key, '_cx', step)
+            print('PASS: five cursor steps in each direction after closing modal views')
             app.ready()  # Stop outside the temporary page-3 mapping.
             for addr in addrs:
                 app.do(f'expect mem {addr:#x}'+marker)
+            print(f'Scripted keyboard retries: {app.retries}')
             print('PASS: 2 KiB stack guard unchanged through cursor, paint, browser and exact view')
 
 

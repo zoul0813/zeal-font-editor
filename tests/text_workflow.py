@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='zfont-text-') as directory:
+    with tempfile.TemporaryDirectory(prefix='zfe-text-') as directory:
         tmp = Path(directory)
         tf = tmp / 'tf.img'
         tf.write_bytes(Path(os.environ['ZEAL_TF_BASE']).read_bytes())
-        subprocess.run(['zeal-stage', ROOT/'bin/zfont.bin', tmp/'rom.img'], check=True)
+        subprocess.run(['zeal-stage', ROOT/'bin/zfe.bin', tmp/'rom.img'], check=True)
         with NativeSession(ROOT, tmp, tmp/'rom.img', tf) as app:
             app.boot()
-            app.key('1', '_mode', 1, 0)
+            app.key('ENTER', '_mode', 1, 0)
             app.do('expect mem _glyph 65 0')
             app.do('expect mem _pixels 0')
             app.key('F2', '_mode', 7, 1)

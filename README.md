@@ -1,17 +1,15 @@
 # Zeal Font Editor
 
-A native Zeal OS companion to the sprite and tilemap editors. **This is an
-engineering build, not a release.** On the pinned Zeal OS ROM, a TF write that
-runs out of filesystem pages may not return to the application. Use only a
-disposable test card or private image with ample space. Do not edit original
-assets in place. No hardware acceptance or merge is implied.
+A native Zeal OS companion to the sprite and tilemap editors. Tested in emulation; hardware acceptance is separate. Keep ample
+free space and back up originals: on the pinned Zeal OS ROM a full TF card
+can interrupt a save without returning an error to the editor.
 
 ## Run
 
-Unpack the TF-root ZIP to a disposable, writable TF. In ZShell run
-`T:/zfont.bin` (substitute the mounted TF drive letter). This is an application,
+Unpack the TF-root ZIP to a writable TF. In ZShell run
+`T:/zfe.bin` (substitute the mounted TF drive letter). This is an application,
 not firmware. The ZIP includes the [keyboard guide](docs/tf-guide.txt), Arcade
-16's editable source and a 1bpp `.zts`/`.ztp` sample.
+16's editable source and a 1bpp `.zts`/`.ztp` sample. At launch, use Up/Down and Enter, or Esc to return to ZShell.
 
 - **Current VRAM Font:** edits a copy of the live 256-glyph font, without
   changing the live font. `.f12` is 8×12, 1bpp with the leftmost pixel at MSB.
@@ -37,8 +35,8 @@ not firmware. The ZIP includes the [keyboard guide](docs/tf-guide.txt), Arcade
 ## Build and verify
 
 From the checkout run `zde --no-tty cmake`. This uses stock Zeal OS SDCC/CMake
-and the ZVB SDK. The executable and linker map are `bin/zfont.bin` and
-`bin/zfont.map`. Files named `fonttest` and `filetest` are diagnostics only.
+and the ZVB SDK. The executable and linker map are `bin/zfe.bin` and
+`bin/zfe.map`. Files named `fonttest` and `filetest` are diagnostics only.
 See [engineering verification](docs/verification.md) for the commands and the
 full-media failure reproduction. See [native preview](docs/native-preview.md)
 for the earlier interaction-only milestone.

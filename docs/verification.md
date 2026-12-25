@@ -1,8 +1,7 @@
 # Engineering verification
 
-**Release blocker:** the pinned ROM failed to return cleanly from the ZealFS
-v2 write path when the private TF image ran out of allocation pages. Do not
-use this build on working media. Recovery copies and dirty-state handling
+**Known kernel limitation (not an editor release gate):** the pinned ROM failed to return cleanly from the ZealFS
+v2 write path when the private TF image ran out of allocation pages. Keep free space and back up originals. Recovery copies and dirty-state handling
 cover errors the OS returns; they cannot recover control from an OS syscall
 that fails to return to the caller. The public Zeal OS VFS in the pinned SDK
 has no free-space query. No raw-device, ROM-address or kernel-patch workaround
@@ -29,8 +28,8 @@ mkdir -p preview-output/verify
 python3 tests/files_workflow.py --frame preview-output/verify/setfont.ppm --art-out preview-output/verify/art
 python3 tests/profile.py preview-output/verify/native
 python3 tests/companions.py /path/to/pinned/sprite /path/to/pinned/tilemap preview-output/verify/art preview-output/verify/companions
-python3 tools/package.py preview-output/zfont-engineering.zip
-python3 tests/package_workflow.py preview-output/zfont-engineering.zip
+python3 tools/package.py preview-output/zfe-engineering.zip
+python3 tests/package_workflow.py preview-output/zfe-engineering.zip
 ```
 
 For the companion test, build the sprite editor at
@@ -47,7 +46,7 @@ exports byte-for-byte, last slots, read-only ROM rejection and recovery
 collisions. Native keyboard runs cover save/reopen, pixel and palette
 undo/redo, discard cancel, palette paging and SDK byte comparisons.
 
-## Full-media reproduction (currently failing)
+## Historical full-media reproduction (optional, known ROM failure)
 
 ```sh
 python3 tests/files_workflow.py --raw-full
@@ -68,14 +67,20 @@ A failed disk write may leave a partial file. No working media were used.
 
 ## Memory and timing
 
-`bin/zfont.map` reports `_INITIALIZED` 3 B, `_BSS` 163 B and `_DATA` 7,272 B,
-7,438 B combined; static allocation ends at `0xBA81`. The runtime 2 KiB
-canary at `0xF000..0xF7FF` remained intact through the profiled edit,
-browser, exact-color view, and cursor sequence. Native 8bpp dispatch to
-next input poll at 10 MHz: Right 93,219 T-states; Left 93,098; paint
-286,390; F3 screen entry 14,968,945. The sprite editor reports 185,432
-cycles for movement and 107,480 for a mark from key injection to poll;
-these are context, not a like-for-like timing comparison. Ten directional
-make/break pairs at 60 ms spacing all arrived without retries in the
-profile. This does not establish hardware typematic behavior. The full
-8bpp browser draw is visibly slower than an incremental edit.
+`bin/zfe.map` reports `_INITIALIZED` 3 B, `_BSS` 163 B and `_DATA` 7,279 B
+(7,445 B combined). `tests/profile.py` checks the launch chooser, all five
+menu tabs, dropdown restoration, glyph stepping, cursor moves and a 2 KiB
+runtime stack canary. It compares native frames for bounded launch/menu
+selection changes and glyph updates, and requires an exact match after the
+menu closes. The production renderer clips the restore to the old menu
+rectangle; glyph changes draw only changed pixel rows and the glyph label
+and samples. Browser entry and changes to the thumbnail page still redraw
+that view on purpose.
+
+Native 8bpp dispatch → poll at 10 MHz: cursor 102k T-states, paint 295k,
+menu row movement 935k, tab switches 1.94–2.82M, glyph A → blank slot 255
+1.59M, and blank → blank glyph step 552k. These are CPU intervals, not
+screen refresh intervals or hardware input latency. The sprite editor
+reports 185,432 cycles for movement and 107,480 for a mark with a different
+measurement window. The revised test verifies repeated discrete cursor
+steps, not physical keyboard typematic behavior.

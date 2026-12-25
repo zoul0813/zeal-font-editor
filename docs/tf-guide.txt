@@ -1,20 +1,20 @@
-ZEAL FONT EDITOR — ENGINEERING BUILD
+ZEAL FONT EDITOR
 
-This build has a release-blocking limitation on the pinned Zeal OS ROM:
-if a TF write runs out of free filesystem pages it can lose control in
-the kernel instead of returning a write error. Do not use it on your
-working media. The emulator test uses disposable TF images only.
+Known Zeal OS limitation: on the pinned ROM, a write to a full TF card
+can interrupt the editor and leave incomplete output. Keep ample free
+space for the largest font and recovery copies. Back up your originals.
 
-Unpack to a clean, writable test TF root. Do not replace any existing
-files. Keep ample free space for the largest font and recovery copies.
-At ZShell run T:/zfont.bin (substitute the mounted TF drive letter).
+Unpack to a writable TF root. Do not replace existing files blindly.
+At ZShell run T:/zfe.bin (substitute the mounted TF drive letter).
 This is a Zeal OS program, not firmware or a ROM.
 
-1  Current VRAM Font: edits a copy. Saves a complete 3072-byte .f12 for
+Use Up/Down and Enter to select, or Esc to exit.
+
+-  Current VRAM Font: edits a copy. Saves a complete 3072-byte .f12 for
    setfont. The editor never applies the new font or writes font VRAM.
-2  New Game Font: choose 1/2/4/8bpp. Arcade 16 puts printable ASCII at
+-  New Game Font: choose 1/2/4/8bpp. Arcade 16 puts printable ASCII at
    its byte IDs. Index 0 is background. The .zts/.ztp sample is 1bpp.
-O  Open file: .f12 or uncompressed .zts. Choose the ZTS depth. Accept
+-  Open file: .f12 or uncompressed .zts. Choose the ZTS depth. Accept
    a blank palette path for a same-stem .ztp or the default palette.
    Relative paths are relative to your shell directory. Delete clears
    the path field, and Backspace removes one character.

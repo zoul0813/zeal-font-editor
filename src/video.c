@@ -17,7 +17,21 @@ void capture_font(byte *dst) {
     for (word n = 0; n < 3072; n += 256)
         window_copy(VIDEO_PAGE, VID_MEM_FONT_OFFSET + n, dst + n, 256, 0);
 }
+static word clip_left, clip_right;
+static byte clip_top, clip_bottom;
+void video_clip(word x, byte y, word w, byte h) {
+    clip_left = x; clip_right = x + w; clip_top = y; clip_bottom = y + h;
+}
+byte video_visible(word x, byte y, word w, byte h) {
+    return !clip_bottom || (y < clip_bottom && y + h > clip_top &&
+        x < clip_right && x + w > clip_left);
+}
 void span(word x, byte y, const byte *pixels, word width) {
+    if (clip_bottom) {
+        if (!video_visible(x, y, width, 1)) return;
+        if (x < clip_left) { pixels += clip_left - x; width -= clip_left - x; x = clip_left; }
+        if (x + width > clip_right) width = clip_right - x;
+    }
     word address = (word)y * 320u + x;
     word offset = address & (PAGE_BYTES - 1), first = PAGE_BYTES - offset;
     byte page = BITMAP_PAGE + (address >> 14);
@@ -31,6 +45,7 @@ void span(word x, byte y, const byte *pixels, word width) {
 }
 static byte line[320];
 void box(word x, byte y, word w, byte h, byte ink) {
+    if (!video_visible(x, y, w, h)) return;
     memset(line, ink, w);
     while (h--) span(x, y++, line, w);
 }
@@ -92,6 +107,7 @@ static const byte font[][7] = {
 };
 void label(word x, byte y, const char *s, byte ink, byte paper) {
     byte ids[53], count = 0;
+    if (!video_visible(x, y, strlen(s) * 6, 7)) return;
     while (*s && x + (word)(count + 1) * 6 <= 320) {
         char c = *s++;
         const char *p;

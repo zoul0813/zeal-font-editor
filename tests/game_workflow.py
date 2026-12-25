@@ -47,7 +47,8 @@ def one_depth(tmp, depth, rom):
     tf.write_bytes(Path(os.environ['ZEAL_TF_BASE']).read_bytes())
     with NativeSession(ROOT, tmp, rom, tf) as app:
         app.boot()
-        app.key('2', '_mode', 8, 0)
+        app.key('DOWN', '_startup_choice', 1, 0)
+        app.key('ENTER', '_mode', 8, 0)
         if depth != 1:
             app.key(str(depth), '_bits', depth, 1)
         app.key('ENTER', '_mode', 1, 8)
@@ -63,7 +64,7 @@ def one_depth(tmp, depth, rom):
             app.key('ENTER', '_mode', 1, 4)
             actual = app.do('rb _font 10')['bytes']
             assert actual[8:10] == [18, 0], actual
-            symbol = next(line.split()[0] for line in (ROOT/'bin/zfont.map').read_text().splitlines()
+            symbol = next(line.split()[0] for line in (ROOT/'bin/zfe.map').read_text().splitlines()
                           if len(line.split()) > 1 and line.split()[1] == '_font')
             size_low = hex(int(symbol, 16) + 8)
             app.key('U', size_low, 16, 18)
@@ -95,10 +96,10 @@ def one_depth(tmp, depth, rom):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='zfont-game-') as directory:
+    with tempfile.TemporaryDirectory(prefix='zfe-game-') as directory:
         tmp = Path(directory)
         rom = tmp / 'rom.img'
-        subprocess.run(['zeal-stage', ROOT/'bin/zfont.bin', rom], check=True)
+        subprocess.run(['zeal-stage', ROOT/'bin/zfe.bin', rom], check=True)
         for depth in tuple(map(int, sys.argv[1:])) or (1, 2, 4, 8):
             one_depth(tmp, depth, rom)
     print('PASS: requested depths paint/save/reopen; SDK ZTS/ZTP output is an exact match')

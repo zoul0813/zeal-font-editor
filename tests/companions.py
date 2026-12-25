@@ -49,7 +49,7 @@ def main():
     cli.add_argument('evidence', type=Path)
     args = cli.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='zfont-companions-') as name:
+    with tempfile.TemporaryDirectory(prefix='zfe-companions-') as name:
         tmp = Path(name)
         for repo, ref, exe in ((args.sprite, SPRITE, 'zse'), (args.tilemap, TILEMAP, 'ztme')):
             assert subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip() == ref

@@ -8,7 +8,8 @@
 
 static byte cy, grid = 1, focus, eraser, running = 1;
 byte mode, bits, field, palette_page, cx; /* Link-visible for native workflow assertions. */
-static byte ink = 1, menu, selection, pending, shift, ctrl;
+byte startup_choice, menu, selection; /* Native keyboard regression checkpoints. */
+static byte ink = 1, pending, shift, ctrl;
 static byte rgb_channel, last_press, idle_polls;
 static word rgb_draft, candidate;
 static const char *message;
@@ -38,31 +39,42 @@ static void cell(byte x, byte y, byte cursor) {
 }
 /* Canvas is composited one scanline at a time. A paint or cursor key only
  * replaces affected cells; no buffer for the 64,000-byte bitmap is needed. */
-static void raster_canvas(void) {
-    byte row[144], w = side(), p = pitch(), n = w * p;
+static void raster_rows(const byte *old) {
+    byte row[144], edge[144], w = side(), p = pitch(), n = w * p;
+    word x0 = px(0), cursor = (word)cx * p;
     for (byte y = 0; y < height(); ++y) {
-        for (byte r = 0; r < p; ++r) {
-            word offset = 0;
-            for (byte x = 0; x < w; ++x) {
-                byte c = pixel_color(pixels[(word)y * w + x]);
-                byte selected = x == cx && y == cy && !focus;
-                if (selected && (!r || r == p - 1)) memset(row + offset, GOLD, p);
-                else {
-                    memset(row + offset, grid && !r ? EDGE : c, p);
-                    if (grid) row[offset] = EDGE;
-                    if (selected) row[offset] = row[offset + p - 1] = GOLD;
-                }
-                offset += p;
-            }
-            span(px(0), py(y) + r, row, n);
+        byte y0 = py(y), selected = y == cy && !focus;
+        const byte *src = pixels + (word)y * w;
+        if (!video_visible(x0, y0, n, p) || (old && !memcmp(src, old + (word)y * w, w))) continue;
+        for (byte x = 0; x < w; ++x) {
+            word at = (word)x * p;
+            memset(row + at, pixel_color(src[x]), p);
+            if (grid) row[at] = EDGE;
+        }
+        if (grid) memset(edge, EDGE, n);
+        else if (selected) memcpy(edge, row, n);
+        if (selected) {
+            memset(edge + cursor, GOLD, p);
+            if (!grid) span(x0, y0, edge, n);
+            row[cursor] = row[cursor + p - 1] = GOLD;
+        }
+        if (grid) span(x0, y0, edge, n);
+        for (byte r = grid || selected ? 1 : 0; r < p - selected; ++r)
+            span(x0, y0 + r, row, n);
+        if (selected) {
+            if (grid) {
+                memset(row + cursor, GOLD, p);
+                span(x0, y0 + p - 1, row, n);
+            } else span(x0, y0 + p - 1, edge, n);
         }
     }
 }
+static void raster_canvas(void) { raster_rows(0); }
 static void thumbnail(word id, word x, byte y) {
     byte row[16], w = side(), h = height();
     const byte *source = thumb;
     const byte *table = display_index + (font.depth == 4 ? palette_page * 16 : 0);
-    if (id >= font.slots) return;
+    if (id >= font.slots || !video_visible(x, y, w, h)) return;
     editor_pixels(id, thumb);
     for (byte j = 0; j < h; ++j) {
         byte *dest = row;
@@ -119,12 +131,18 @@ static void footer(void) {
     label(8, 191, "F3 GLYPHS   SPACE PAINT   F2 SAVE   F1 HELP", WHITE, PANEL);
     dirty_mark();
 }
-static void canvas(void) {
-    box(0, 0, 320, 200, BG);
-    box(0, 0, 320, 18, PANEL);
-    label(8, 5, "FILE   EDIT   GLYPH   PALETTE   VIEW", MINT, PANEL);
-    box(164, 28, 148, 144, PANEL);
+static void glyph_info(void) {
+    box(174, 35, 84, 7, PANEL);
     id_label(glyph, 174, 35, PANEL);
+}
+static const char *const tabs[] = {"FILE", "EDIT", "GLYPH", "PALETTE", "VIEW"};
+static const byte tab_x[] = {7, 49, 91, 139, 199};
+static void menu_tab(byte tab, byte active) {
+    label(tab_x[tab] + 1, 5, tabs[tab], active ? GOLD : WHITE, PANEL);
+}
+static void canvas_content(void) {
+    box(164, 28, 148, 144, PANEL);
+    glyph_info();
     label(174, 48, font.depth ? "16X16 GAME" : "8X12 TEXT", WHITE, PANEL);
     if (font.depth) {
         char title[] = "1BPP";
@@ -133,6 +151,12 @@ static void canvas(void) {
     }
     raster_canvas();
     samples(174, 64);
+}
+static void canvas(void) {
+    box(0, 0, 320, 200, BG);
+    box(0, 0, 320, 18, PANEL);
+    for (byte i = 0; i < 5; ++i) menu_tab(i, 0);
+    canvas_content();
     palette_panel();
     footer();
 }
@@ -163,17 +187,25 @@ static void browser(void) {
     browser_item(candidate, 1);
     browser_footer();
 }
+static const byte startup_actions[] = {LIVE, NEW_GAME, OPEN, QUIT};
+static const char *const startup_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN FONT FILE...", "EXIT TO SHELL"};
+static void choice_row(word x, byte y, word width, const char *name, byte active) {
+    box(x, y, width, 11, active ? EDGE : PANEL);
+    label(x + 4, y + 2, name, active ? GOLD : WHITE, active ? EDGE : PANEL);
+}
+static void startup_row(byte i) {
+    choice_row(44, 56 + i * 16, 232, startup_labels[i], i == startup_choice);
+}
 static void start_screen(void) {
     mode = START;
     box(0, 0, 320, 200, BG);
     box(0, 0, 320, 18, PANEL);
     label(8, 5, "ZEAL FONT EDITOR", MINT, PANEL);
-    box(32, 44, 256, 94, PANEL);
-    label(48, 59, "1  CURRENT VRAM FONT", GOLD, PANEL);
-    label(48, 76, "2  NEW GAME FONT", MINT, PANEL);
-    label(48, 93, "O  OPEN FONT FILE", WHITE, PANEL);
-    label(48, 115, "1BPP TEXT / 1-8BPP GAME", WHITE, PANEL);
-    label(32, 155, "ESC EXIT TO SHELL", WHITE, BG);
+    box(32, 44, 256, 84, PANEL);
+    outline(32, 44, 256, 84, EDGE);
+    for (byte i = 0; i < sizeof(startup_actions); ++i) startup_row(i);
+    box(0, 180, 320, 20, PANEL);
+    label(8, 189, "UP/DOWN MOVE   ENTER SELECT   ESC EXIT", WHITE, PANEL);
 }
 static void frame(const char *title) {
     box(20, 54, 280, 100, PANEL);
@@ -394,15 +426,33 @@ static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
 static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
     "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
     "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
+static void menu_row(byte i) {
+    choice_row(tab_x[menu] + 1, 19 + (i - menu_end[menu]) * 11, 117,
+        menu_labels[i], i == selection);
+}
+static byte menu_height(void) { return (menu_end[menu + 1] - menu_end[menu]) * 11 + 2; }
 static void menu_draw(void) {
-    word x = 7 + (word)menu * 42;
-    byte first = menu_end[menu], end = menu_end[menu + 1];
-    box(x, 16, 125, (end - first) * 11 + 3, PANEL);
-    for (byte i = first; i < end; ++i)
-        label(x + 4, 19 + (i - first) * 11, menu_labels[i], i == selection ? GOLD : WHITE, PANEL);
+    menu_tab(menu, 1);
+    box(tab_x[menu], 18, 119, menu_height(), PANEL);
+    outline(tab_x[menu], 18, 119, menu_height(), EDGE);
+    for (byte i = menu_end[menu]; i < menu_end[menu + 1]; ++i) menu_row(i);
+}
+static void menu_restore(void) {
+    menu_tab(menu, 0);
+    /* Recompose only the old dropdown footprint, including any panel behind it. */
+    video_clip(tab_x[menu], 18, 119, menu_height());
+    box(0, 18, 320, 182, BG);
+    canvas_content();
+    video_clip(0, 0, 0, 0);
 }
 static void go(word slot) {
-    if (slot < font.slots) { editor_select(slot); canvas(); }
+    if (slot >= font.slots || slot == glyph) return;
+    memcpy(thumb, pixels, (word)side() * height());
+    editor_select(slot);
+    raster_rows(thumb);
+    glyph_info();
+    thumbnail(glyph, 174, 64);
+    thumbnail(glyph, 240, 64);
 }
 static void move(int dx, int dy) {
     int x = cx + dx, y = cy + dy;
@@ -468,20 +518,33 @@ static void command(byte cmd) {
         return;
     }
     if (mode == MENU) {
-        if (cmd == CANCEL) back();
+        if (cmd == CANCEL) { menu_restore(); mode = EDIT; }
         else if (cmd == ACCEPT) {
             byte option = menu_actions[selection];
-            back();
+            menu_restore();
+            mode = EDIT;
             command(option);
         } else if (cmd == LEFT || cmd == RIGHT) {
+            menu_restore();
             menu = (menu + (cmd == RIGHT ? 1 : 4)) % 5;
             selection = menu_end[menu];
-            canvas();
             menu_draw();
         } else if (cmd == UP || cmd == DOWN) {
             byte lo = menu_end[menu], hi = menu_end[menu + 1] - 1;
+            byte old = selection;
             selection = cmd == UP ? (selection == lo ? hi : selection - 1) : (selection == hi ? lo : selection + 1);
-            menu_draw();
+            menu_row(old);
+            menu_row(selection);
+        }
+        return;
+    }
+    if (mode == START && (cmd == UP || cmd == DOWN || cmd == ACCEPT)) {
+        if (cmd == ACCEPT) begin(startup_actions[startup_choice]);
+        else {
+            byte old = startup_choice;
+            startup_choice = (startup_choice + (cmd == DOWN ? 1 : 3)) & 3;
+            startup_row(old);
+            startup_row(startup_choice);
         }
         return;
     }
@@ -561,7 +624,7 @@ static const byte bindings[][2] = {
     {KB_F3, BROWSE}, {'\n', ACCEPT}, {KB_ESC, CANCEL}, {' ', PAINT}, {'\b', CLEAR},
     {'g', GRID}, {'p', PALPAGE}, {'\t', FOCUS}, {'i', SAMPLE}, {'e', ERASE}, {'q', QUIT},
     {'s', SAVE}, {'u', UNDO}, {'r', REDO}, {'o', OPEN}, {'a', SAVE_AS}, {KB_F2, SAVE}, {KB_F1, GUIDE}, {KB_F4, COLOR},
-    {KB_F5, EXACT_VIEW}, {KB_F10, MENUS}, {'1', LIVE}, {'2', NEW_GAME}
+    {KB_F5, EXACT_VIEW}, {KB_F10, MENUS}
 };
 void dispatch_key(byte k) {
     if (k == KB_ESC) { command(CANCEL); return; }

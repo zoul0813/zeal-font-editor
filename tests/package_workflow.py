@@ -20,17 +20,17 @@ def main():
     args = parser.parse_args()
     rom = Path(os.environ['ZEAL_OS_ROM'])
     with zipfile.ZipFile(args.zip) as archive:
-        assert sorted(archive.namelist()) == ['arcade16.txt','arcade16.ztp','arcade16.zts','zfont-guide.txt','zfont.bin']
+        assert sorted(archive.namelist()) == ['arcade16.txt','arcade16.ztp','arcade16.zts','zfe-guide.txt','zfe.bin']
         assert archive.testzip() is None
         members = {name: archive.read(name) for name in archive.namelist()}
-    assert sha256(members['zfont.bin']).digest() == sha256((ROOT/'bin/zfont.bin').read_bytes()).digest()
-    with tempfile.TemporaryDirectory(prefix='zfont-package-') as directory:
+    assert sha256(members['zfe.bin']).digest() == sha256((ROOT/'bin/zfe.bin').read_bytes()).digest()
+    with tempfile.TemporaryDirectory(prefix='zfe-package-') as directory:
         tmp = Path(directory)
         tf = tmp/'tf.img'
         seed(Path(os.environ['ZEAL_TF_BASE']), tf, members)
         with NativeSession(ROOT, tmp, rom, tf) as app:
-            app.boot('T:/ZFONT.BIN')
-            app.key('1', '_mode', 1, 0)
+            app.boot('T:/ZFE.BIN')
+            app.key('ENTER', '_mode', 1, 0)
             app.key('SPACE', '_pixels', 1, 0)
             app.key('F2', '_mode', 7, 1)
             app.key('ENTER', '_mode', 1, 7)

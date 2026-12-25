@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a deterministic ZealFS-compatible TF-root ZIP from bin/zfont.bin."""
+"""Build a deterministic ZealFS-compatible TF-root ZIP from bin/zfe.bin."""
 import argparse
 from pathlib import Path
 import zipfile
@@ -15,8 +15,8 @@ def main():
     args = parser.parse_args()
     glyphs = read_glyphs(ROOT/'assets/arcade16.txt')
     files = {
-        'zfont.bin': (ROOT/'bin/zfont.bin').read_bytes(),
-        'zfont-guide.txt': (ROOT/'docs/tf-guide.txt').read_bytes(),
+        'zfe.bin': (ROOT/'bin/zfe.bin').read_bytes(),
+        'zfe-guide.txt': (ROOT/'docs/tf-guide.txt').read_bytes(),
         'arcade16.txt': (ROOT/'assets/arcade16.txt').read_bytes(),
         'arcade16.zts': b''.join(glyphs.get(i, bytes(32)) for i in range(256)),
         'arcade16.ztp': bytes.fromhex('0000 dfff'),
