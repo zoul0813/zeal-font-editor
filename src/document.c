@@ -60,6 +60,13 @@ void doc_write(const FontDoc *doc, uint16_t slot, const uint8_t *raw) {
     raw_slot(doc, slot, (void *)raw, 1);
 }
 
+void doc_patch(const FontDoc *doc, uint16_t slot, uint8_t index, uint8_t value) {
+    uint16_t length = doc_stride(doc), offset;
+    if (slot >= doc->slots || index >= length) return;
+    offset = slot * length + index;
+    window_copy(doc->pages[offset >> 14], offset & (DOC_PAGE_BYTES - 1), &value, 1, 1);
+}
+
 static const char *failed(zos_dev_t fd, const char *message) {
     if (fd >= 0) close(fd);
     doc_drop(&staged);

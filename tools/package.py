@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Build a deterministic ZealFS-compatible TF-root ZIP from bin/zfont.bin."""
+import argparse
+from pathlib import Path
+import zipfile
+
+from starter import read_glyphs
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    glyphs = read_glyphs(ROOT/'assets/arcade16.txt')
+    files = {
+        'zfont.bin': (ROOT/'bin/zfont.bin').read_bytes(),
+        'zfont-guide.txt': (ROOT/'docs/tf-guide.txt').read_bytes(),
+        'arcade16.txt': (ROOT/'assets/arcade16.txt').read_bytes(),
+        'arcade16.zts': b''.join(glyphs.get(i, bytes(32)) for i in range(256)),
+        'arcade16.ztp': bytes.fromhex('0000 dfff'),
+    }
+    with zipfile.ZipFile(args.output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(files.items()):
+            info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+
+if __name__ == '__main__':
+    main()

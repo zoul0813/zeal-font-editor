@@ -17,5 +17,6 @@ const char *doc_game(FontDoc *active, uint8_t depth, const char *zts, const char
 uint16_t doc_stride(const FontDoc *doc);
 void doc_read(const FontDoc *doc, uint16_t slot, uint8_t *raw);
 void doc_write(const FontDoc *doc, uint16_t slot, const uint8_t *raw);
+void doc_patch(const FontDoc *doc, uint16_t slot, uint8_t index, uint8_t value);
 const char *doc_append(FontDoc *doc);
 #endif

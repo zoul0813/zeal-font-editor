@@ -1,44 +1,73 @@
-/* Native layout preview. Fixture data and file stubs are not release features. */
 #include "video.h"
+#include "editor.h"
+#include "save.h"
+#include <string.h>
+#include <zos_errors.h>
 #include <zos_keyboard.h>
 #include <zos_vfs.h>
 
-static byte vram_font[3072], fixture[256];
-static word colors[256];
-static byte game, cx, cy, bank, grid = 1, dirty, focus;
-static byte started, browsing, notice, running = 1;
-static byte ink = 1;
-static word glyph = 65, candidate;
-enum { LEFT, RIGHT, UP, DOWN, PREV, NEXT, FIRST, LAST, BROWSE, PICK, CANCEL, QUIT, START,
-       PAINT, CLEAR, TOGGLE_GRID, PAGE_COLORS, SWAP_FOCUS, FILE_STUB, HELP,
-       TEXT_FIXTURE, GAME_FIXTURE };
+static byte cy, grid = 1, focus, eraser, running = 1;
+byte mode, bits, field, palette_page, cx; /* Link-visible for native workflow assertions. */
+static byte ink = 1, menu, selection, pending, shift, ctrl;
+static byte rgb_channel, last_press, idle_polls;
+static word rgb_draft, candidate;
+static const char *message;
 static char digits[4];
-static byte side(void) { return game ? 16 : 8; }
-static byte height(void) { return game ? 16 : 12; }
-static byte pitch(void) { return game ? 9 : 12; }
-static word px(byte x) { return (game ? 8 : 32) + (word)x * pitch(); }
-static byte py(byte y) { return 28 + y * pitch(); }
+static char filename[PATH_MAX], palname[PATH_MAX], path[PATH_MAX], palpath[PATH_MAX];
+static byte thumb[ZTS_PIXELS];
 
-static byte pixel(word id, byte x, byte y) {
-    if (!game) return (vram_font[id * 12 + y] >> (7 - x)) & 1;
-    if (id == 65) return fixture[y * 16 + x];
-    if (x == (id & 15) || y == (id >> 4)) return (byte)id;
-    return 0;
-}
-static byte color(word id, byte x, byte y) {
-    return display_index[pixel(id, x, y)];
+enum { START, EDIT, BROWSER, EXACT, RGB, MENU, HELP, FILE_PATH, DEPTH, NOTICE, DISCARD, OVERWRITE };
+enum { LEFT, RIGHT, UP, DOWN, PREV, NEXT, FIRST, LAST, BROWSE, ACCEPT, CANCEL,
+       PAINT, CLEAR, GRID, PALPAGE, FOCUS, OPEN, SAVE, SAVE_AS, GUIDE, LIVE,
+       NEW_GAME, MENUS, COLOR, EXACT_VIEW, ERASE, SAMPLE, UNDO, REDO, APPEND, QUIT };
+static void command(byte cmd);
+static byte side(void) { return font.depth ? 16 : 8; }
+static byte height(void) { return font.depth ? 16 : 12; }
+static byte pitch(void) { return font.depth ? 9 : 12; }
+static word px(byte x) { return (font.depth ? 8 : 32) + (word)x * pitch(); }
+static byte py(byte y) { return 28 + y * pitch(); }
+static byte absolute_ink(void) { return font.depth == 4 ? palette_page * 16 + ink : ink; }
+static byte pixel_color(byte value) {
+    return display_index[font.depth == 4 ? palette_page * 16 + value : value];
 }
 static void cell(byte x, byte y, byte cursor) {
-    byte p = pitch();
-    box(px(x), py(y), p, p, grid ? EDGE : color(glyph, x, y));
-    if (grid) box(px(x) + 1, py(y) + 1, p - 1, p - 1, color(glyph, x, y));
+    byte p = pitch(), color = pixel_color(pixels[(word)y * side() + x]);
+    box(px(x), py(y), p, p, grid ? EDGE : color);
+    if (grid) box(px(x) + 1, py(y) + 1, p - 1, p - 1, color);
     if (cursor && !focus) outline(px(x), py(y), p, p, GOLD);
 }
+/* Canvas is composited one scanline at a time. A paint or cursor key only
+ * replaces affected cells; no buffer for the 64,000-byte bitmap is needed. */
+static void raster_canvas(void) {
+    byte row[144], w = side(), p = pitch(), n = w * p;
+    for (byte y = 0; y < height(); ++y) {
+        for (byte r = 0; r < p; ++r) {
+            word offset = 0;
+            for (byte x = 0; x < w; ++x) {
+                byte c = pixel_color(pixels[(word)y * w + x]);
+                byte selected = x == cx && y == cy && !focus;
+                if (selected && (!r || r == p - 1)) memset(row + offset, GOLD, p);
+                else {
+                    memset(row + offset, grid && !r ? EDGE : c, p);
+                    if (grid) row[offset] = EDGE;
+                    if (selected) row[offset] = row[offset + p - 1] = GOLD;
+                }
+                offset += p;
+            }
+            span(px(0), py(y) + r, row, n);
+        }
+    }
+}
 static void thumbnail(word id, word x, byte y) {
-    byte pixels[16], w = side();
-    for (byte j = 0; j < height(); ++j) {
-        for (byte i = 0; i < w; ++i) pixels[i] = color(id, i, j);
-        span(x, y + j, pixels, w);
+    byte row[16], w = side(), h = height();
+    const byte *source = thumb;
+    const byte *table = display_index + (font.depth == 4 ? palette_page * 16 : 0);
+    if (id >= font.slots) return;
+    editor_pixels(id, thumb);
+    for (byte j = 0; j < h; ++j) {
+        byte *dest = row;
+        for (byte i = w; i; --i) *dest++ = table[*source++];
+        span(x, y + j, row, w);
     }
 }
 static void id_label(word id, word x, byte y, byte paper) {
@@ -50,42 +79,60 @@ static void id_label(word id, word x, byte y, byte paper) {
         label(x + 60, y, name, WHITE, paper);
     }
 }
-static void samples(void) {
-    thumbnail(glyph, 174, 64);
-    for (byte i = 0; i < 5; ++i) thumbnail(i == 2 ? glyph : "AB CD"[i], 202 + 19 * i, 64);
+static void samples(word x, byte y) {
+    thumbnail(glyph, x, y);
+    for (byte i = 0; i < 5; ++i) thumbnail(i == 2 ? glyph : (byte)"AB CD"[i], x + 28 + 19 * i, y);
 }
+static byte swatch_start(void) {
+    return font.depth == 8 ? palette_page * 128 : font.depth == 4 ? palette_page * 16 : 0;
+}
+static word swatch_count(void) { return font.depth == 8 ? 128 : 1u << font.depth; }
 static void swatch(byte i) {
     word x = 174 + (i & 15) * 8;
-    byte y = 100 + ((i & 127) >> 4) * 8;
+    byte y = 100 + (i >> 4) * 8;
+    byte absolute = swatch_start() + i;
     box(x, y, 8, 8, PANEL);
-    box(x + 1, y + 1, 6, 6, display_index[i]);
-    if (i == ink) outline(x, y, 8, 8, focus ? GOLD : MINT);
+    box(x + 1, y + 1, 6, 6, display_index[absolute]);
+    if (absolute == absolute_ink()) outline(x, y, 8, 8, focus ? GOLD : MINT);
 }
 static void palette_panel(void) {
-    if (!game) { label(174, 93, "1BPP / 256 GLYPHS", MINT, PANEL); return; }
-    label(174, 88, bank ? "PALETTE 2/2  [128-255]" : "PALETTE 1/2  [000-127]", MINT, PANEL);
-    for (word i = (word)bank * 128, end = i + 128; i < end; ++i) swatch(i);
+    if (!font.depth) { label(174, 93, "1BPP / 256 GLYPHS", MINT, PANEL); return; }
+    box(174, 86, 132, 79, PANEL);
+    label(174, 88, font.depth == 4 ? "PALETTE BANK" : "PALETTE PAGE", MINT, PANEL);
+    label(252, 88, decimal(digits, font.depth >= 4 ? palette_page + 1 : 1), WHITE, PANEL);
+    for (word i = 0; i < swatch_count(); ++i) swatch(i);
+}
+static const char *tail(const char *s, word chars) {
+    word length = strlen(s);
+    return length > chars ? s + length - chars : s;
+}
+static void dirty_mark(void) {
+    byte dirty = editor_dirty();
+    label(270, 181, dirty ? "EDITED" : "      ", GOLD, PANEL);
+    label(304, 5, dirty ? "*" : " ", GOLD, PANEL);
 }
 static void footer(void) {
     box(0, 180, 320, 20, PANEL);
-    label(8, 181, game ? "NEW GAME / PREVIEW FIXTURE" : "CURRENT VRAM / PREVIEW COPY", MINT, PANEL);
-    label(190, 181, "INK", WHITE, PANEL);
-    label(213, 181, decimal(digits, ink), WHITE, PANEL);
-    if (dirty) label(270, 181, "EDITED", GOLD, PANEL);
-    label(8, 191, "F3 GLYPHS   SPACE PAINT   F1 HELP   N START", WHITE, PANEL);
+    label(8, 181, filename[0] ? tail(filename, 28) : font.depth ? "NEW GAME FONT" : "CURRENT VRAM FONT", MINT, PANEL);
+    label(185, 181, eraser ? "ERASE" : "INK", WHITE, PANEL);
+    label(220, 181, decimal(digits, absolute_ink()), WHITE, PANEL);
+    label(8, 191, "F3 GLYPHS   SPACE PAINT   F2 SAVE   F1 HELP", WHITE, PANEL);
+    dirty_mark();
 }
 static void canvas(void) {
     box(0, 0, 320, 200, BG);
     box(0, 0, 320, 18, PANEL);
     label(8, 5, "FILE   EDIT   GLYPH   PALETTE   VIEW", MINT, PANEL);
-    label(248, 5, "PREVIEW", WHITE, PANEL);
-    if (dirty) label(304, 5, "*", GOLD, PANEL);
     box(164, 28, 148, 144, PANEL);
     id_label(glyph, 174, 35, PANEL);
-    label(174, 48, game ? "16X16 GAME / 8BPP" : "8X12 TEXT / 1BPP", WHITE, PANEL);
-    for (byte y = 0; y < height(); ++y)
-        for (byte x = 0; x < side(); ++x) cell(x, y, x == cx && y == cy);
-    samples();
+    label(174, 48, font.depth ? "16X16 GAME" : "8X12 TEXT", WHITE, PANEL);
+    if (font.depth) {
+        char title[] = "1BPP";
+        title[0] = '0' + font.depth;
+        label(258, 48, title, WHITE, PANEL);
+    }
+    raster_canvas();
+    samples(174, 64);
     palette_panel();
     footer();
 }
@@ -96,78 +143,276 @@ static void browser_item(word id, byte selected) {
     outline(x, y, 18, 18, selected ? GOLD : PANEL);
 }
 static void browser_footer(void) {
-    word base = candidate & 128;
     box(0, 173, 320, 27, PANEL);
     id_label(candidate, 16, 177, PANEL);
-    label(238, 177, base ? "PAGE 2/2" : "PAGE 1/2", MINT, PANEL);
+    label(208, 177, "PAGE", MINT, PANEL);
+    label(238, 177, decimal(digits, (candidate >> 7) + 1), WHITE, PANEL);
+    label(262, 177, "/", MINT, PANEL);
+    label(273, 177, decimal(digits, ((font.slots - 1) >> 7) + 1), WHITE, PANEL);
     label(16, 189, "ARROWS MOVE   ENTER SELECT   ESC CANCEL", WHITE, PANEL);
 }
 static void browser(void) {
-    word base = candidate & 128;
+    word base = candidate & 0xff80u;
     box(0, 18, 320, 182, BG);
     box(16, 22, 288, 144, PANEL);
-    for (word i = 0; i < 128; ++i) {
+    for (word i = 0; i < 128 && i + base < font.slots; ++i) {
         word x = 16 + (i & 15) * 18;
         byte y = 22 + (i >> 4) * 18;
-        thumbnail(i + base, x + (game ? 1 : 5), y + (game ? 1 : 3));
+        thumbnail(i + base, x + (font.depth ? 1 : 5), y + (font.depth ? 1 : 3));
     }
     browser_item(candidate, 1);
     browser_footer();
 }
-static void launch(void) {
+static void start_screen(void) {
+    mode = START;
     box(0, 0, 320, 200, BG);
     box(0, 0, 320, 18, PANEL);
     label(8, 5, "ZEAL FONT EDITOR", MINT, PANEL);
     box(32, 44, 256, 94, PANEL);
     label(48, 59, "1  CURRENT VRAM FONT", GOLD, PANEL);
-    label(48, 76, "2  NEW GAME FONT [8BPP FIXTURE]", MINT, PANEL);
-    label(48, 93, "O  OPEN FILE [STUB]", WHITE, PANEL);
-    label(48, 115, "NATIVE PREVIEW / FILES DISABLED", WHITE, PANEL);
-    label(32, 155, "Q EXIT TO SHELL", WHITE, BG);
+    label(48, 76, "2  NEW GAME FONT", MINT, PANEL);
+    label(48, 93, "O  OPEN FONT FILE", WHITE, PANEL);
+    label(48, 115, "1BPP TEXT / 1-8BPP GAME", WHITE, PANEL);
+    label(32, 155, "ESC EXIT TO SHELL", WHITE, BG);
 }
-static void message(byte kind) {
-    notice = kind;
-    box(28, 63, 264, 63, PANEL);
-    outline(28, 63, 264, 63, EDGE);
-    if (kind == 1) label(39, 79, "FILE CONTROLS ARE PREVIEW STUBS", GOLD, PANEL);
-    else {
-        label(39, 72, "ARROWS MOVE / SPACE PAINTS", MINT, PANEL);
-        label(39, 84, "TAB PALETTE / P PAGE / G GRID", WHITE, PANEL);
-        label(39, 96, "F3 GLYPHS / PGUP PGDN STEP", WHITE, PANEL);
-    }
-    label(39, 111, "ESC RETURN", WHITE, PANEL);
+static void frame(const char *title) {
+    box(20, 54, 280, 100, PANEL);
+    outline(20, 54, 280, 100, EDGE);
+    label(30, 62, title, MINT, PANEL);
 }
-static void start(byte mode) {
-    game = mode;
-    glyph = 65;
-    cx = cy = bank = focus = dirty = 0;
-    ink = game ? 127 : 1;
-    for (word i = 0; i < 256; ++i) {
-        byte r = (i >> 5) * 4, g = ((i >> 2) & 7) * 9, b = (i & 3) * 10;
-        colors[i] = ((word)r << 11) | ((word)g << 5) | b;
+static void back(void) {
+    video_palette(font.rgb, 0);
+    if (!font.used) start_screen();
+    else { mode = EDIT; canvas(); }
+}
+static void notice(const char *s) {
+    message = s;
+    mode = NOTICE;
+    frame("FONT EDITOR");
+    char short_message[45];
+    byte n = strlen(message);
+    if (n > 44) {
+        byte split = 44;
+        while (split && message[split] != ' ') --split;
+        if (!split) split = 44;
+        memcpy(short_message, message, split);
+        short_message[split] = 0;
+        label(30, 80, short_message, GOLD, PANEL);
+        label(30, 92, message + split, GOLD, PANEL);
+    } else label(30, 80, message, GOLD, PANEL);
+    if ((pending == SAVE || pending == SAVE_AS) && *path) {
+        label(30, 105, tail(path, 44), WHITE, PANEL);
+        if (font.depth && *palpath) label(30, 116, tail(palpath, 44), WHITE, PANEL);
     }
-    colors[0] = 0x0022;
-    if (!game) colors[1] = 0xffdf;
-    for (byte y = 0; y < 16; ++y)
-        for (byte x = 0; x < 16; ++x) {
-            byte left = y < 5 ? 6 - (y >> 1) : 3;
-            fixture[(word)y * 16 + x] = y && y < 15 &&
-                ((x >= left && x < left + 3) || (x <= 15 - left && x > 12 - left) ||
-                 (y >= 8 && y <= 10 && x > left && x < 15 - left)) ? (byte)(24 + y * 12 + x) : 0;
+    label(30, 129, "ENTER OR ESC TO RETURN", WHITE, PANEL);
+}
+static void chosen(const char *err) {
+    if (err) { notice(err); return; }
+    cx = cy = focus = eraser = palette_page = 0;
+    ink = 1;
+    if (pending == OPEN) {
+        strcpy(filename, path);
+        strcpy(palname, palpath);
+    } else filename[0] = palname[0] = 0;
+    back();
+}
+static void draw_depth(void) {
+    char s[] = "1BPP";
+    s[0] = '0' + bits;
+    frame(pending == OPEN ? "OPEN RAW ZTS: CHOOSE DEPTH" : "NEW GAME FONT: CHOOSE DEPTH");
+    label(30, 86, s, GOLD, PANEL);
+    label(30, 109, "ARROWS OR 1/2/4/8   ENTER SELECT", WHITE, PANEL);
+    label(30, 129, "ESC CANCEL", WHITE, PANEL);
+}
+static void path_value(void) {
+    box(30, 99, 264, 8, PANEL);
+    label(30, 99, tail(field ? palpath : path, 44), GOLD, PANEL);
+}
+static void draw_path(void) {
+    frame(pending == OPEN ? "OPEN FONT" : pending == SAVE_AS ? "SAVE A COPY" : "SAVE FONT");
+    label(30, 80, field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS", WHITE, PANEL);
+    path_value();
+    label(30, 121, "ENTER OK   DEL CLEAR   ESC CANCEL", WHITE, PANEL);
+}
+static byte has_ext(const char *p, const char *ext) {
+    word n = strlen(p);
+    return n >= 5 && p[n - 4] == '.' && (p[n - 3] | 32) == ext[0] &&
+        (p[n - 2] | 32) == ext[1] && (p[n - 1] | 32) == ext[2];
+}
+static void default_ztp(void) {
+    if (!*palpath) {
+        word n = strlen(path);
+        strcpy(palpath, path);
+        palpath[n - 1] = (path[n - 1] == 'S') ? 'P' : 'p';
+    }
+}
+static void saved(byte overwrite) {
+    byte complete;
+    const char *err = font_save(&font, path, palpath, overwrite, &complete);
+    if (complete) {
+        if (pending != SAVE_AS || !*filename) {
+            strcpy(filename, path);
+            strcpy(palname, palpath);
+            editor_saved();
         }
-    video_palette(colors, 0);
-    started = 1;
-    canvas();
+    }
+    if (err) notice(err);
+    else back();
+}
+static void save_ready(void) {
+    zos_stat_t st;
+    if (!stat(path, &st) || (font.depth && !stat(palpath, &st))) {
+        mode = OVERWRITE;
+        frame("OVERWRITE EXISTING FILES?");
+        label(30, 84, tail(path, 44), GOLD, PANEL);
+        if (font.depth) label(30, 96, tail(palpath, 44), WHITE, PANEL);
+        label(30, 129, "Y CONFIRM   N OR ESC CANCEL", WHITE, PANEL);
+    } else saved(0);
+}
+static void path_enter(void) {
+    if (!field) {
+        if (*path == '#' || (!has_ext(path, "f12") && !has_ext(path, "zts"))) {
+            notice("USE A .F12 OR .ZTS PATH");
+            return;
+        }
+        if (pending != OPEN && !has_ext(path, font.depth ? "zts" : "f12")) {
+            notice("PATH EXTENSION DOES NOT MATCH THE FONT");
+            return;
+        }
+        if (has_ext(path, "f12")) {
+            if (pending == OPEN) chosen(editor_open(0, path, 0));
+            else save_ready();
+        } else {
+            field = 1;
+            draw_path();
+        }
+    } else {
+        if (*palpath == '#' || (*palpath && !has_ext(palpath, "ztp"))) {
+            notice("USE A .ZTP PALETTE PATH");
+            return;
+        }
+        if (pending == OPEN) { draw_depth(); mode = DEPTH; }
+        else { default_ztp(); save_ready(); }
+    }
+}
+static void suggest_path(byte cmd) {
+    zos_stat_t st;
+    char prefix[] = "T:/";
+    if (stat(prefix, &st)) { prefix[0] = '/'; prefix[1] = 0; }
+    if (cmd == OPEN) { strcpy(path, *filename ? filename : prefix); return; }
+    for (word i = 0; i < 1000; ++i) {
+        strcpy(path, prefix);
+        strcat(path, "font");
+        strcat(path, decimal(digits, i));
+        strcat(path, font.depth ? ".zts" : ".f12");
+        if (stat(path, &st) == ERR_NO_SUCH_ENTRY) {
+            if (!font.depth) return;
+            default_ztp();
+            if (stat(palpath, &st) == ERR_NO_SUCH_ENTRY) { *palpath = 0; return; }
+            *palpath = 0;
+        }
+    }
+    strcpy(path, prefix);
+}
+static void begin(byte cmd) {
+    pending = cmd;
+    if (cmd == QUIT) { running = 0; return; }
+    if (cmd == LIVE) { chosen(editor_new(0)); return; }
+    if (cmd == NEW_GAME) {
+        bits = 1;
+        mode = DEPTH;
+        draw_depth();
+        return;
+    }
+    field = 0;
+    if (cmd == OPEN) bits = font.depth ? font.depth : 1;
+    if (cmd == SAVE && *filename) {
+        strcpy(path, filename);
+        strcpy(palpath, palname);
+        save_ready();
+        return;
+    }
+    path[0] = palpath[0] = 0;
+    suggest_path(cmd);
+    mode = FILE_PATH;
+    draw_path();
+}
+static void guarded(byte cmd) {
+    if (editor_dirty()) {
+        pending = cmd;
+        mode = DISCARD;
+        frame("DISCARD UNSAVED EDITS?");
+        label(30, 91, "USE F2 FIRST TO KEEP THESE CHANGES", GOLD, PANEL);
+        label(30, 128, "Y DISCARD   N OR ESC CANCEL", WHITE, PANEL);
+    } else begin(cmd);
+}
+static void depth_enter(void) {
+    const char *error;
+    zos_stat_t st;
+    if (pending == NEW_GAME) { chosen(editor_new(bits)); return; }
+    byte implicit = !*palpath;
+    default_ztp();
+    error = editor_open(bits, path, implicit && stat(palpath, &st) == ERR_NO_SUCH_ENTRY ? 0 : palpath);
+    chosen(error);
+}
+static void rgb_draw(void) {
+    frame("EDIT RGB565");
+    label(30, 80, "R", rgb_channel == 0 ? GOLD : WHITE, PANEL);
+    label(92, 80, "G", rgb_channel == 1 ? GOLD : WHITE, PANEL);
+    label(154, 80, "B", rgb_channel == 2 ? GOLD : WHITE, PANEL);
+    label(44, 80, decimal(digits, rgb_draft >> 11), WHITE, PANEL);
+    label(106, 80, decimal(digits, (rgb_draft >> 5) & 63), WHITE, PANEL);
+    label(168, 80, decimal(digits, rgb_draft & 31), WHITE, PANEL);
+    label(30, 101, "LEFT/RIGHT CHANNEL   UP/DOWN VALUE", WHITE, PANEL);
+    label(30, 127, "ENTER APPLY   ESC CANCEL", WHITE, PANEL);
+}
+static void exact(void) {
+    mode = EXACT;
+    video_palette(font.rgb, 1);
+    box(0, 0, 320, 200, 0);
+    for (byte y = 0; y < height(); ++y)
+        for (byte x = 0; x < side(); ++x)
+            box(px(x), py(y), pitch(), pitch(), pixel_color(pixels[(word)y * side() + x]));
+    samples(174, 64);
+    if (font.depth) for (word i = 0; i < swatch_count(); ++i)
+        box(174 + (i & 15) * 8, 100 + (i >> 4) * 8, 8, 8, swatch_start() + i);
+}
+static void help(void) {
+    mode = HELP;
+    frame("KEYBOARD HELP");
+    label(30, 77, "ARROWS MOVE   SPACE PAINT   E ERASE", WHITE, PANEL);
+    label(30, 88, "BACKSPACE CLEAR   I SAMPLE   TAB PALETTE", WHITE, PANEL);
+    label(30, 99, "P BANK/PAGE   F4 RGB   F5 EXACT   G GRID", WHITE, PANEL);
+    label(30, 110, "F3 GLYPHS   PGUP/PGDN STEP   F10 MENUS", WHITE, PANEL);
+    label(30, 121, "CTRL-Z UNDO   CTRL-Y REDO   ESC RETURN", WHITE, PANEL);
+    label(30, 132, "O OPEN   F2 SAVE   A COPY   Q EXIT", WHITE, PANEL);
+}
+static const byte menu_end[] = {0,6,10,12,15,18};
+static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
+    ERASE, SAMPLE, UNDO, REDO, BROWSE, APPEND, COLOR, PALPAGE, FOCUS,
+    GRID, EXACT_VIEW, GUIDE};
+static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
+    "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
+    "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
+static void menu_draw(void) {
+    word x = 7 + (word)menu * 42;
+    byte first = menu_end[menu], end = menu_end[menu + 1];
+    box(x, 16, 125, (end - first) * 11 + 3, PANEL);
+    for (byte i = first; i < end; ++i)
+        label(x + 4, 19 + (i - first) * 11, menu_labels[i], i == selection ? GOLD : WHITE, PANEL);
+}
+static void go(word slot) {
+    if (slot < font.slots) { editor_select(slot); canvas(); }
 }
 static void move(int dx, int dy) {
     int x = cx + dx, y = cy + dy;
-    if (focus) {
-        byte old = ink;
-        int n = (ink & 127) + dx + dy * 16;
-        if (n < 0 || n > 127) return;
-        ink = n + bank * 128;
+    if (focus && font.depth) {
+        byte start = swatch_start(), old = absolute_ink() - start;
+        int n = old + dx + dy * 16;
+        if (n < 0 || n >= (int)swatch_count()) return;
+        ink = font.depth == 4 ? n : start + n;
         swatch(old);
-        swatch(ink);
+        swatch(n);
         footer();
     } else if (x >= 0 && x < side() && y >= 0 && y < height()) {
         cell(cx, cy, 0);
@@ -176,38 +421,34 @@ static void move(int dx, int dy) {
         cell(cx, cy, 1);
     }
 }
-static void edit_pixel(byte value) {
-    if (game && glyph != 65) return;
-    if (pixel(glyph, cx, cy) == value) return;
-    if (game) fixture[(word)cy * 16 + cx] = value;
-    else {
-        byte *row = &vram_font[glyph * 12 + cy];
-        byte mask = 128 >> cx;
-        *row = value ? *row | mask : *row & ~mask;
-    }
-    dirty = 1;
-    cell(cx, cy, 1);
-    samples();
-    footer();
-    label(304, 5, "*", GOLD, PANEL);
-}
-static void action(byte cmd) {
+static void command(byte cmd) {
     int n;
-    if (notice) {
-        if (cmd == CANCEL) { notice = 0; if (started) canvas(); else launch(); }
+    if (mode == NOTICE || mode == HELP || mode == EXACT) {
+        if (cmd == CANCEL || cmd == ACCEPT || (mode == EXACT && cmd == EXACT_VIEW)) back();
         return;
     }
-    if (cmd == FILE_STUB || cmd == HELP) { message(cmd == FILE_STUB ? 1 : 2); return; }
-    if (!started) {
-        if (cmd == TEXT_FIXTURE || cmd == GAME_FIXTURE) start(cmd == GAME_FIXTURE);
-        else if (cmd == QUIT) running = 0;
+    if (mode == FILE_PATH || mode == DEPTH || mode == DISCARD || mode == OVERWRITE) {
+        if (cmd == CANCEL) back();
         return;
     }
-    if (browsing) {
+    if (mode == RGB) {
+        if (cmd == CANCEL) back();
+        else if (cmd == ACCEPT) { editor_color(absolute_ink(), rgb_draft); back(); }
+        else if (cmd == RIGHT || cmd == LEFT) { rgb_channel = (rgb_channel + (cmd == RIGHT ? 1 : 2)) % 3; rgb_draw(); }
+        else if (cmd == UP || cmd == DOWN) {
+            byte offset = rgb_channel == 0 ? 11 : rgb_channel == 1 ? 5 : 0;
+            word mask = rgb_channel == 1 ? 63 : 31;
+            n = ((rgb_draft >> offset) & mask) + (cmd == UP ? 1 : -1);
+            if (n >= 0 && n <= (int)mask) rgb_draft = (rgb_draft & ~(mask << offset)) | ((word)n << offset);
+            rgb_draw();
+        }
+        return;
+    }
+    if (mode == BROWSER) {
         n = candidate;
-        if (cmd == PICK || cmd == CANCEL) {
-            if (cmd == PICK) glyph = candidate;
-            browsing = 0;
+        if (cmd == ACCEPT || cmd == CANCEL) {
+            if (cmd == ACCEPT) editor_select(candidate);
+            mode = EDIT;
             canvas();
         } else {
             if (cmd == LEFT) --n;
@@ -216,63 +457,191 @@ static void action(byte cmd) {
             if (cmd == DOWN) n += 16;
             if (cmd == PREV) n -= 128;
             if (cmd == NEXT) n += 128;
-            if (n >= 0 && n < 256 && n != candidate) {
+            if (n >= (int)font.slots && cmd == NEXT) n = font.slots - 1;
+            if (n >= 0 && n < (int)font.slots && n != candidate) {
                 word before = candidate;
                 candidate = n;
-                if ((before ^ candidate) & 128) browser();
-                else {
-                    browser_item(before, 0);
-                    browser_item(candidate, 1);
-                    browser_footer();
-                }
+                if ((before ^ candidate) & 0xff80u) browser();
+                else { browser_item(before, 0); browser_item(candidate, 1); browser_footer(); }
             }
         }
         return;
     }
+    if (mode == MENU) {
+        if (cmd == CANCEL) back();
+        else if (cmd == ACCEPT) {
+            byte option = menu_actions[selection];
+            back();
+            command(option);
+        } else if (cmd == LEFT || cmd == RIGHT) {
+            menu = (menu + (cmd == RIGHT ? 1 : 4)) % 5;
+            selection = menu_end[menu];
+            canvas();
+            menu_draw();
+        } else if (cmd == UP || cmd == DOWN) {
+            byte lo = menu_end[menu], hi = menu_end[menu + 1] - 1;
+            selection = cmd == UP ? (selection == lo ? hi : selection - 1) : (selection == hi ? lo : selection + 1);
+            menu_draw();
+        }
+        return;
+    }
+    if (cmd == LIVE || cmd == NEW_GAME || cmd == OPEN || cmd == QUIT || (mode == START && cmd == CANCEL)) {
+        guarded(cmd == CANCEL ? QUIT : cmd);
+        return;
+    }
+    if (cmd == GUIDE) { help(); return; }
+    if (mode != EDIT) return;
     switch (cmd) {
+    case SAVE: case SAVE_AS: begin(cmd); break;
     case LEFT: move(-1, 0); break;
     case RIGHT: move(1, 0); break;
     case UP: move(0, -1); break;
     case DOWN: move(0, 1); break;
-    case PREV: if (glyph) { --glyph; canvas(); } break;
-    case NEXT: if (glyph < 255) { ++glyph; canvas(); } break;
-    case FIRST: glyph = 0; canvas(); break;
-    case LAST: glyph = 255; canvas(); break;
-    case BROWSE: candidate = glyph; browsing = 1; browser(); break;
-    case START: started = 0; launch(); break;
-    case PAINT: if (!focus) edit_pixel(ink); break;
-    case CLEAR: if (!focus) edit_pixel(0); break;
-    case TOGGLE_GRID: grid ^= 1; canvas(); break;
-    case SWAP_FOCUS: if (game) { focus ^= 1; canvas(); } break;
-    case PAGE_COLORS: if (game) { bank ^= 1; ink ^= 128; palette_panel(); footer(); } break;
+    case PREV: if (glyph) go(glyph - 1); break;
+    case NEXT: go(glyph + 1); break;
+    case FIRST: go(0); break;
+    case LAST: go(font.slots - 1); break;
+    case BROWSE: candidate = glyph; mode = BROWSER; browser(); break;
+    case CANCEL: if (focus) { focus = 0; canvas(); } break;
+    case PAINT: case CLEAR: {
+        byte dirty = editor_dirty(), value = cmd == CLEAR || eraser ? 0 : ink;
+        if (!focus && editor_paint(cx, cy, value)) {
+            byte color = pixel_color(value);
+            cell(cx, cy, 1);
+            span(174 + cx, 64 + cy, &color, 1);
+            /* The selected glyph appears twice in the right-hand sample.
+             * Editing A, B, C or D also changes its context occurrence. */
+            for (byte i = 0; i < 5; ++i)
+                if (i == 2 || glyph == (byte)"AB CD"[i]) span(202 + i * 19 + cx, 64 + cy, &color, 1);
+            if (dirty != editor_dirty()) dirty_mark();
+        }
+        break;
+    }
+    case GRID: grid ^= 1; raster_canvas(); break;
+    case FOCUS: if (font.depth) { focus ^= 1; cell(cx, cy, 1); palette_panel(); } break;
+    case PALPAGE:
+        if (font.depth == 4) { palette_page = (palette_page + 1) & 15; canvas(); }
+        if (font.depth == 8) { palette_page ^= 1; ink ^= 128; palette_panel(); footer(); }
+        break;
+    case SAMPLE:
+        if (font.depth) {
+            ink = pixels[(word)cy * 16 + cx];
+            if (font.depth == 8) palette_page = ink >> 7;
+            eraser = 0;
+            palette_panel(); footer();
+        }
+        break;
+    case ERASE: eraser ^= 1; footer(); break;
+    case EXACT_VIEW: exact(); break;
+    case COLOR:
+        if (font.depth) { mode = RGB; rgb_channel = 0; rgb_draft = font.rgb[absolute_ink()]; rgb_draw(); }
+        break;
+    case MENUS: mode = MENU; menu = selection = 0; menu_draw(); break;
+    case APPEND: {
+        const char *err = editor_append();
+        if (err) notice(err);
+        else canvas();
+        break;
+    }
+    case UNDO: case REDO: {
+        byte absolute, changed = editor_history(cmd == REDO, &absolute);
+        if (changed == 2) {
+            if (font.depth == 4) { palette_page = absolute >> 4; ink = absolute & 15; }
+            else { ink = absolute; if (font.depth == 8) palette_page = ink >> 7; }
+            video_palette(font.rgb, 0);
+        }
+        if (changed) canvas();
+        break;
+    }
     }
 }
 static const byte bindings[][2] = {
     {KB_LEFT_ARROW, LEFT}, {KB_RIGHT_ARROW, RIGHT}, {KB_UP_ARROW, UP}, {KB_DOWN_ARROW, DOWN},
     {KB_PG_UP, PREV}, {KB_PG_DOWN, NEXT}, {KB_HOME, FIRST}, {KB_END, LAST},
-    {KB_F3, BROWSE}, {'\n', PICK}, {KB_ESC, CANCEL}, {' ', PAINT}, {'\b', CLEAR},
-    {'g', TOGGLE_GRID}, {'p', PAGE_COLORS}, {'\t', SWAP_FOCUS},
-    {'o', FILE_STUB}, {'a', FILE_STUB}, {KB_F2, FILE_STUB}, {KB_F1, HELP},
-    {'n', START}, {'q', QUIT}, {'1', TEXT_FIXTURE}, {'2', GAME_FIXTURE}
+    {KB_F3, BROWSE}, {'\n', ACCEPT}, {KB_ESC, CANCEL}, {' ', PAINT}, {'\b', CLEAR},
+    {'g', GRID}, {'p', PALPAGE}, {'\t', FOCUS}, {'i', SAMPLE}, {'e', ERASE}, {'q', QUIT},
+    {'s', SAVE}, {'u', UNDO}, {'r', REDO}, {'o', OPEN}, {'a', SAVE_AS}, {KB_F2, SAVE}, {KB_F1, GUIDE}, {KB_F4, COLOR},
+    {KB_F5, EXACT_VIEW}, {KB_F10, MENUS}, {'1', LIVE}, {'2', NEW_GAME}
 };
-int main(void) {
+void dispatch_key(byte k) {
+    if (k == KB_ESC) { command(CANCEL); return; }
+    if (mode == DISCARD || mode == OVERWRITE) {
+        if (k == 'n') back();
+        else if (k == 'y') { if (mode == DISCARD) begin(pending); else saved(1); }
+        return;
+    }
+    if (mode == FILE_PATH) {
+        char *s = field ? palpath : path;
+        word n = strlen(s);
+        if (k == '\n') { path_enter(); return; }
+        if (k == KB_DELETE) *s = 0;
+        else if (k == '\b' && n) s[n - 1] = 0;
+        else if (k >= 32 && k <= 126 && n < PATH_MAX - 1) {
+            if (shift) {
+                if (k >= 'a' && k <= 'z') k -= 32;
+                else if (k == ';') k = ':';
+                else if (k == '-') k = '_';
+            }
+            s[n] = k;
+            s[n + 1] = 0;
+        } else return;
+        path_value();
+        return;
+    }
+    if (mode == DEPTH) {
+        if (k == '\n') { depth_enter(); return; }
+        if (k == '1' || k == '2' || k == '4' || k == '8') bits = k - '0';
+        else if (k == KB_RIGHT_ARROW || k == KB_DOWN_ARROW) bits = bits == 8 ? 1 : bits << 1;
+        else if (k == KB_LEFT_ARROW || k == KB_UP_ARROW) bits = bits == 1 ? 8 : bits >> 1;
+        else return;
+        draw_depth();
+        return;
+    }
+    if (ctrl && (k == 'z' || k == 'y')) { command(k == 'z' ? UNDO : REDO); return; }
+    for (byte j = 0; j < sizeof(bindings) / sizeof(bindings[0]); ++j)
+        if (k == bindings[j][0]) { command(bindings[j][1]); return; }
+}
+
+/* Keep raw keyboard decoding out of both action and hit-coordinate code. */
+static byte repeats(byte keycode) {
+    return (keycode >= KB_UP_ARROW && keycode <= KB_RIGHT_ARROW) ||
+           keycode == ' ' || keycode == '\b' ||
+           (mode == FILE_PATH && keycode >= 32 && keycode <= 126);
+}
+void editor_poll(void) {
     byte keys[16], release = 0;
-    capture_font(vram_font);
+    word n = sizeof(keys);
+    if (read(DEV_STDIN, keys, &n)) { running = 0; return; }
+    if (!n) {
+        if (idle_polls < 255) ++idle_polls;
+        return;
+    }
+    for (word i = 0; i < n && running; ++i) {
+        byte k = keys[i];
+        if (k == KB_RELEASED) { release = 1; continue; }
+        if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) shift = !release;
+        else if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL) ctrl = !release;
+        else if (release) { if (k == last_press) last_press = 0; }
+        else {
+            /* Some raw-input paths deliver a second make without a break
+             * around redraws. Do not execute a modal/toggle command twice.
+             * A true break, another key or sustained quiet rearms it. */
+            byte deliver = k != last_press || repeats(k) || idle_polls == 255;
+            last_press = k;
+            idle_polls = 0;
+            if (deliver) dispatch_key(k);
+        }
+        release = 0;
+    }
+}
+int main(void) {
+    editor_capture();
     if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK))) return 1;
     video_start();
-    for (word i = 0; i < 256; ++i) colors[i] = 0;
-    video_palette(colors, 0);
-    launch();
-    while (running) {
-        word n = sizeof(keys);
-        if (read(DEV_STDIN, keys, &n)) break;
-        for (word i = 0; i < n && running; ++i) {
-            if (release) { release = 0; continue; }
-            if (keys[i] == KB_RELEASED) { release = 1; continue; }
-            for (byte j = 0; j < sizeof(bindings) / sizeof(bindings[0]); ++j)
-                if (keys[i] == bindings[j][0]) { action(bindings[j][1]); break; }
-        }
-    }
+    video_palette(font.rgb, 0);
+    start_screen();
+    while (running) editor_poll();
+    doc_drop(&font);
     ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
     video_stop();
     return 0;

@@ -2,3 +2,4 @@
 /bin/
 /preview-output/
 /.zeal8bit/
+__pycache__/

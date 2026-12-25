@@ -1,0 +1,35 @@
+ZEAL FONT EDITOR — ENGINEERING BUILD
+
+This build has a release-blocking limitation on the pinned Zeal OS ROM:
+if a TF write runs out of free filesystem pages it can lose control in
+the kernel instead of returning a write error. Do not use it on your
+working media. The emulator test uses disposable TF images only.
+
+Unpack to a clean, writable test TF root. Do not replace any existing
+files. Keep ample free space for the largest font and recovery copies.
+At ZShell run T:/zfont.bin (substitute the mounted TF drive letter).
+This is a Zeal OS program, not firmware or a ROM.
+
+1  Current VRAM Font: edits a copy. Saves a complete 3072-byte .f12 for
+   setfont. The editor never applies the new font or writes font VRAM.
+2  New Game Font: choose 1/2/4/8bpp. Arcade 16 puts printable ASCII at
+   its byte IDs. Index 0 is background. The .zts/.ztp sample is 1bpp.
+O  Open file: .f12 or uncompressed .zts. Choose the ZTS depth. Accept
+   a blank palette path for a same-stem .ztp or the default palette.
+   Relative paths are relative to your shell directory. Delete clears
+   the path field, and Backspace removes one character.
+
+F3 glyph browser; Page Up/Down or Home/End select glyphs; Enter picks
+and Esc cancels. Arrows move the pixel cursor. Space paints, E toggles
+eraser, Backspace clears, and I samples game ink. U/R or Ctrl-Z/Ctrl-Y
+undo/redo. Tab switches to palette; P advances the bank/page. F4 edits
+RGB565. F5 displays exact artwork colors and Esc exits that view.
+F10 opens menus; Glyph > Append Blank adds a slot at the end. F1 opens
+help. F2 saves, A saves a copy, Q quits. Unsaved changes require consent
+before replacement or quit. No mouse support.
+
+Do not overwrite working originals. If a save is interrupted, copy
+.B12/.BTS/.BTP to new names with the corresponding .F12/.ZTS/.ZTP
+extensions and inspect the recovered version before removing anything.
+A ZTS/ZTP pair is not atomic. Existing recovery files stop a retry so
+previous copies are not silently replaced.
