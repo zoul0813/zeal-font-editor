@@ -11,7 +11,7 @@ static byte cy, grid = 1, focus, eraser, running = 1;
 byte mode, bits, field, palette_page, cx; /* Link-visible for native workflow assertions. */
 byte startup_choice, menu, selection; /* Native keyboard regression checkpoints. */
 static byte ink = 1, pending, shift, ctrl;
-static byte rgb_channel, last_press, idle_polls;
+static byte rgb_channel, last_press, idle_polls, mode_changed_on_press;
 static word rgb_draft, candidate;
 static const char *message;
 static char digits[4];
@@ -694,10 +694,17 @@ void editor_poll(void) {
             /* Some raw-input paths deliver a second make without a break
              * around redraws. Do not execute a modal/toggle command twice.
              * A true break, another key or sustained quiet rearms it. */
-            byte deliver = k != last_press || repeats(k) || idle_polls == 255;
+            byte deliver = k != last_press || idle_polls == 255 ||
+                           (!mode_changed_on_press && repeats(k));
             last_press = k;
             idle_polls = 0;
-            if (deliver) dispatch_key(k);
+            if (deliver) {
+                byte before = mode;
+                dispatch_key(k);
+                /* A repeated make from a confirmation must not become text
+                 * in the path field that the same key just opened. */
+                mode_changed_on_press = before != mode;
+            }
         }
         release = 0;
     }
