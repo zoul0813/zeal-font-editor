@@ -10,6 +10,13 @@ add_executable(zfe src/main.c src/video.c src/format.c src/window.c src/document
 target_include_directories(zfe PRIVATE $ENV{ZVB_SDK_PATH}/include)
 target_compile_options(zfe PRIVATE --opt-code-size)
 target_link_libraries(zfe PRIVATE zvb_gfx)
+add_subdirectory(zui)
+add_dependencies(zfe zeal_ui zeal_ui_suite)
+target_include_directories(zfe PRIVATE zui/include)
+target_link_libraries(zfe PRIVATE "-k ${CMAKE_CURRENT_BINARY_DIR}/zui" "-l zeal_ui.lib" "-l zeal_ui_suite.lib")
+set_property(TARGET zfe APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/zui/zeal_ui.lib"
+    "${CMAKE_CURRENT_BINARY_DIR}/zui/zeal_ui_suite.lib")
 zos_add_outputs(zfe)
 
 # Native diagnostic; never include this program in the user package.
@@ -23,3 +30,10 @@ target_include_directories(filetest PRIVATE src $ENV{ZVB_SDK_PATH}/include)
 target_compile_options(filetest PRIVATE --opt-code-size)
 target_link_libraries(filetest PRIVATE zvb_gfx)
 zos_add_outputs(filetest)
+
+add_dependencies(filetest zeal_ui zeal_ui_suite)
+target_include_directories(filetest PRIVATE zui/include)
+target_link_libraries(filetest PRIVATE "-k ${CMAKE_CURRENT_BINARY_DIR}/zui" "-l zeal_ui.lib" "-l zeal_ui_suite.lib")
+set_property(TARGET filetest APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/zui/zeal_ui.lib"
+    "${CMAKE_CURRENT_BINARY_DIR}/zui/zeal_ui_suite.lib")

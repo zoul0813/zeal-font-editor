@@ -1,3 +1,4 @@
+#include "suite_ui.h"
 #include "video.h"
 #include "editor.h"
 #include "save.h"
@@ -104,7 +105,8 @@ static void swatch(byte i) {
     byte y = 100 + (i >> 4) * 8;
     byte absolute = swatch_start() + i;
     box(x, y, 8, 8, PANEL);
-    box(x + 1, y + 1, 6, 6, display_index[absolute]);
+    zui_rect inner = {x+1,y+1,6,6};
+    zui_swatch(&editor_ui,inner,display_index[absolute],0,0);
     if (absolute == absolute_ink()) outline(x, y, 8, 8, focus ? GOLD : MINT);
 }
 static void palette_panel(void) {
@@ -121,14 +123,15 @@ static const char *tail(const char *s, word chars) {
 static void dirty_mark(void) {
     byte dirty = editor_dirty();
     label(270, 181, dirty ? "EDITED" : "      ", GOLD, PANEL);
-    label(304, 5, dirty ? "*" : " ", GOLD, PANEL);
+    label(304, 2, dirty ? "*" : " ", GOLD, PANEL);
 }
 static void footer(void) {
-    box(0, 180, 320, 20, PANEL);
+    zui_fill(&editor_ui, editor_ui.layout->strip, PANEL);
+    zui_status(&editor_ui);
     label(8, 181, filename[0] ? tail(filename, 28) : font.depth ? "NEW GAME FONT" : "CURRENT VRAM FONT", MINT, PANEL);
     label(185, 181, eraser ? "ERASE" : "INK", WHITE, PANEL);
     label(220, 181, decimal(digits, absolute_ink()), WHITE, PANEL);
-    label(8, 191, "F3 GLYPHS   SPACE PAINT   F2 SAVE   F1 HELP", WHITE, PANEL);
+    label(8, 193, "F3 GLYPHS   SPACE PAINT   F2 SAVE   F1 HELP", WHITE, PANEL);
     dirty_mark();
 }
 static void glyph_info(void) {
@@ -136,9 +139,9 @@ static void glyph_info(void) {
     id_label(glyph, 174, 35, PANEL);
 }
 static const char *const tabs[] = {"FILE", "EDIT", "GLYPH", "PALETTE", "VIEW"};
-static const byte tab_x[] = {7, 49, 91, 139, 199};
+static const byte tab_x[] = {27, 69, 111, 159, 219};
 static void menu_tab(byte tab, byte active) {
-    label(tab_x[tab] + 1, 5, tabs[tab], active ? GOLD : WHITE, PANEL);
+    label(tab_x[tab] + 1, 2, tabs[tab], active ? GOLD : WHITE, PANEL);
 }
 static void canvas_content(void) {
     box(164, 28, 148, 144, PANEL);
@@ -154,7 +157,8 @@ static void canvas_content(void) {
 }
 static void canvas(void) {
     box(0, 0, 320, 200, BG);
-    box(0, 0, 320, 18, PANEL);
+    zui_fill(&editor_ui, editor_ui.layout->header, PANEL);
+    label(2, 2, "ZFE", MINT, PANEL);
     for (byte i = 0; i < 5; ++i) menu_tab(i, 0);
     canvas_content();
     palette_panel();
@@ -208,9 +212,7 @@ static void start_screen(void) {
     label(8, 189, "UP/DOWN MOVE   ENTER SELECT   ESC EXIT", WHITE, PANEL);
 }
 static void frame(const char *title) {
-    box(20, 54, 280, 100, PANEL);
-    outline(20, 54, 280, 100, EDGE);
-    label(30, 62, title, MINT, PANEL);
+    suite_dialog(20, 54, 280, 100, title);
 }
 static void back(void) {
     video_palette(font.rgb, 0);
@@ -395,6 +397,11 @@ static void rgb_draw(void) {
     label(44, 80, decimal(digits, rgb_draft >> 11), WHITE, PANEL);
     label(106, 80, decimal(digits, (rgb_draft >> 5) & 63), WHITE, PANEL);
     label(168, 80, decimal(digits, rgb_draft & 31), WHITE, PANEL);
+    for (byte i = 0; i < 3; ++i) {
+        byte value = i == 0 ? rgb_draft >> 11 : i == 1 ? (rgb_draft >> 5) & 63 : rgb_draft & 31;
+        zui_rect meter = {30 + 62*i,91,50,4};
+        zui_meter(&editor_ui, meter, (word)value * 50 / (i == 1 ? 63 : 31), rgb_channel == i);
+    }
     label(30, 101, "LEFT/RIGHT CHANNEL   UP/DOWN VALUE", WHITE, PANEL);
     label(30, 127, "ENTER APPLY   ESC CANCEL", WHITE, PANEL);
 }
@@ -426,23 +433,21 @@ static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
 static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
     "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
     "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
+static word menu_left(void) { return tab_x[menu] > 200 ? 200 : tab_x[menu]; }
 static void menu_row(byte i) {
-    choice_row(tab_x[menu] + 1, 19 + (i - menu_end[menu]) * 11, 117,
+    suite_button(menu_left(), 12 + (i - menu_end[menu]) * 12, 120,
         menu_labels[i], i == selection);
 }
-static byte menu_height(void) { return (menu_end[menu + 1] - menu_end[menu]) * 11 + 2; }
 static void menu_draw(void) {
     menu_tab(menu, 1);
-    box(tab_x[menu], 18, 119, menu_height(), PANEL);
-    outline(tab_x[menu], 18, 119, menu_height(), EDGE);
     for (byte i = menu_end[menu]; i < menu_end[menu + 1]; ++i) menu_row(i);
 }
 static void menu_restore(void) {
     menu_tab(menu, 0);
-    /* Recompose only the old dropdown footprint, including any panel behind it. */
-    video_clip(tab_x[menu], 18, 119, menu_height());
-    box(0, 18, 320, 182, BG);
+    video_clip(menu_left(), 12, 120, (menu_end[menu+1] - menu_end[menu]) * 12);
+    box(0, 12, 320, 188, BG);
     canvas_content();
+    palette_panel();
     video_clip(0, 0, 0, 0);
 }
 static void go(word slot) {

@@ -47,12 +47,19 @@ def main():
     cli.add_argument('tilemap', type=Path)
     cli.add_argument('exports', type=Path)
     cli.add_argument('evidence', type=Path)
+    cli.add_argument('--suite-conversions', action='store_true',
+        help='test descendants of the pinned editor baselines on the LAB-84 branch')
     args = cli.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='zfe-companions-') as name:
         tmp = Path(name)
         for repo, ref, exe in ((args.sprite, SPRITE, 'zse'), (args.tilemap, TILEMAP, 'ztme')):
-            assert subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip() == ref
+            if args.suite_conversions:
+                subprocess.run(['git','-C',repo,'merge-base','--is-ancestor',ref,'HEAD'],check=True)
+                assert subprocess.check_output(['git','-C',repo,'branch','--show-current'],
+                                               text=True).strip() == 'feature/LAB-84-shared-editor-ui'
+            else:
+                assert subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip() == ref
             rom = tmp/f'{exe}.img'
             subprocess.run(['zeal-stage', repo/'bin'/f'{exe}.bin', rom], check=True)
             for depth in (4, 8):
@@ -67,8 +74,10 @@ def main():
                 c = ['run 20000000', *shell(command), 'until _poll 1000000000']
                 if exe == 'zse':
                     if depth == 4:
-                        c += ['tap RIGHT', 'run 10000000', 'until _poll 1000000', 'expect mem _bits 4']
-                    c += ['tap ENTER', 'run 400000000', 'until _poll 1000000',
+                        c += ['press RIGHT', 'run 350000', 'until _poll 1000000',
+                              'release RIGHT', 'run 350000', 'until _poll 1000000', 'expect mem _bits 4']
+                    c += ['run 650000', 'press ENTER', 'run 350000', 'until _poll 400000000',
+                          'release ENTER', 'run 350000', 'until _poll 1000000', 'expect mem _mode 0',
                           f'expect mem _depth {depth}', f'expect mem _count {count & 255} {count >> 8}',
                           'expect mem _colors 0 1', 'tap END', 'run 15000000', 'until _poll 20000000',
                           f'expect mem _tile {(count - 1) & 255} {(count - 1) >> 8}']

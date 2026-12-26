@@ -1,3 +1,6 @@
+#include "suite_ui.h"
+#include "zeal_ui_suite.h"
+static void suite_init(void);
 #include "video.h"
 #include "window.h"
 #include <string.h>
@@ -50,17 +53,14 @@ void box(word x, byte y, word w, byte h, byte ink) {
     while (h--) span(x, y++, line, w);
 }
 void outline(word x, byte y, word w, byte h, byte ink) {
-    box(x, y, w, 1, ink);
-    box(x, y + h - 1, w, 1, ink);
-    box(x, y + 1, 1, h - 2, ink);
-    box(x + w - 1, y + 1, 1, h - 2, ink);
+    zui_rect r = {x,y,w,h};
+    zui_frame(&editor_ui, r, ink);
 }
 void video_palette(const word *colors, byte exact) {
-    static const word theme[] = {0x10c5, 0x21a9, 0x42ae, 0xef9e, 0x46f7, 0xfe67};
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, (void *)colors, 512, 1);
     for (word i = 0; i < 256; ++i) display_index[i] = i;
     if (exact) return;
-    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)theme, sizeof(theme), 1);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)zui_suite_theme.rgb565, sizeof(zui_suite_theme.rgb565), 1);
     for (word i = BG; i < 256; ++i) {
         word best = 65535;
         for (word j = 0; j < BG; ++j) {
@@ -73,6 +73,7 @@ void video_palette(const word *colors, byte exact) {
     }
 }
 void video_start(void) {
+    suite_init();
     byte border = BG;
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 0);
     gfx_enable_screen(0);
@@ -85,48 +86,41 @@ void video_stop(void) {
     ioctl(DEV_STDOUT, CMD_RESET_SCREEN, 0);
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, original, 512, 1);
 }
-/* Original 5x7 UI lettering. Row masks, high bit on the left. */
-static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+./:*[]?<>=";
-static const byte font[][7] = {
- {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{15,16,16,16,16,16,15},
- {28,18,17,17,17,18,28},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
- {14,17,16,23,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},
- {7,2,2,2,2,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},
- {17,27,21,21,17,17,17},{17,25,21,19,17,17,17},{14,17,17,17,17,17,14},
- {30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},
- {15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},
- {17,17,17,17,10,10,4},{17,17,17,21,21,27,17},{17,17,10,4,10,17,17},
- {17,17,10,4,4,4,4},{31,1,2,4,8,16,31},
- {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,6,8,16,31},
- {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
- {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
- {14,17,17,15,1,1,14},{0,0,0,31,0,0,0},{0,4,4,31,4,4,0},
- {0,0,0,0,0,12,12},{1,2,2,4,8,8,16},{0,12,12,0,12,12,0},
- {0,21,14,31,14,21,0},{14,8,8,8,8,8,14},{14,2,2,2,2,2,14},
- {14,17,1,6,4,0,4},{2,4,8,16,8,4,2},{8,4,2,1,2,4,8},{0,0,31,0,31,0,0}
-};
-void label(word x, byte y, const char *s, byte ink, byte paper) {
-    byte ids[53], count = 0;
-    if (!video_visible(x, y, strlen(s) * 6, 7)) return;
-    while (*s && x + (word)(count + 1) * 6 <= 320) {
-        char c = *s++;
-        const char *p;
-        if (c >= 'a' && c <= 'z') c -= 32;
-        p = strchr(letters, c);
-        ids[count++] = p ? p - letters : 255;
-    }
-    for (byte row = 0; row < 7 && count; ++row) {
-        word n = 0;
-        for (byte i = 0; i < count; ++i) {
-            byte flags = ids[i] == 255 ? 0 : font[ids[i]][row];
-            for (byte mask = 16; mask; mask >>= 1) line[n++] = flags & mask ? ink : paper;
-            line[n++] = paper;
-        }
-        span(x, y + row, line, n);
-    }
-}
 char *decimal(char *s, word n) {
     s[3] = 0;
     for (byte i = 3; i;) { s[--i] = '0' + n % 10; n /= 10; }
     return s;
+}
+
+
+zui editor_ui;
+static void adapter_fill(void *target, uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t c) {
+    (void)target;
+    box(x, y, w, h, c);
+}
+static void adapter_write(void *target, uint16_t x, uint16_t y, const uint8_t *data, uint16_t w) {
+    (void)target;
+    span(x, y, data, w);
+}
+static void adapter_frame(void *target, word x, word y, word w, word h, byte ink) {
+    (void)target;
+    box(x, y, w, 1, ink);
+    if (h < 2) return;
+    box(x, y + h - 1, w, 1, ink);
+    if (h < 3) return;
+    box(x, y + 1, 1, h - 2, ink);
+    if (w > 1) box(x + w - 1, y + 1, 1, h - 2, ink);
+}
+static const zui_renderer adapter = {adapter_fill, adapter_write, adapter_frame};
+static void suite_init(void) { zui_init(&editor_ui, &zui_suite_theme, &adapter, 0, 320, 200, line, 320); }
+void label(uint16_t x, uint8_t y, const char *s, byte ink, byte paper) {
+    zui_label(&editor_ui, x, y, s, ink, paper);
+}
+void suite_button(uint16_t x, uint8_t y, uint16_t w, const char *text, uint8_t active) {
+    zui_rect area = {x, y, w, 12};
+    zui_button(&editor_ui, area, text, active);
+}
+void suite_dialog(uint16_t x, uint8_t y, uint16_t w, uint8_t h, const char *title) {
+    zui_rect area = {x, y, w, h};
+    zui_dialog(&editor_ui, area, title);
 }

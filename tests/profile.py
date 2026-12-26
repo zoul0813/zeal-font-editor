@@ -90,8 +90,8 @@ def main():
                 assert app.byte(symbol) == expected
                 result = frame(name)
                 if name == 'file-menu': first = result
-                if name == 'file-menu-move': damage(first, result, (8,19,117,22))
-                if name == 'edit-menu': damage(baseline, result, (49,5,119,59))
+                if name == 'file-menu-move': damage(first, result, (27,12,120,24))
+                if name == 'edit-menu': damage(baseline, result, (69,2,121,58))
                 if name == 'menu-closed': assert result == baseline
             print('PASS: startup and menu highlight damage bounded; all five dropdowns restore exact canvas')
             print(f"glyph A → 255: {measure('END', '_glyph', 255):,} T-states, dispatch → next poll")
