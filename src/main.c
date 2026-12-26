@@ -141,7 +141,9 @@ static void glyph_info(void) {
 static const char *const tabs[] = {"FILE", "EDIT", "GLYPH", "PALETTE", "VIEW"};
 static const byte tab_x[] = {27, 69, 111, 159, 219};
 static void menu_tab(byte tab, byte active) {
-    label(tab_x[tab] + 1, 2, tabs[tab], active ? GOLD : WHITE, PANEL);
+    zui_rect r={tab_x[tab],editor_ui.layout->header.y,
+        4+strlen(tabs[tab])*editor_ui.theme->font.advance,editor_ui.layout->header.h};
+    zui_menu_tab(&editor_ui,r,tabs[tab],active);
 }
 static void canvas_content(void) {
     box(164, 28, 148, 144, PANEL);
@@ -238,7 +240,7 @@ static void notice(const char *s) {
         label(30, 105, tail(path, 44), WHITE, PANEL);
         if (font.depth && *palpath) label(30, 116, tail(palpath, 44), WHITE, PANEL);
     }
-    label(30, 129, "ENTER OR ESC TO RETURN", WHITE, PANEL);
+    suite_button(30,129,84,"OK [ENTER]",1);
 }
 static void chosen(const char *err) {
     if (err) { notice(err); return; }
@@ -259,14 +261,16 @@ static void draw_depth(void) {
     label(30, 129, "ESC CANCEL", WHITE, PANEL);
 }
 static void path_value(void) {
-    box(30, 99, 264, 8, PANEL);
-    label(30, 99, tail(field ? palpath : path, 44), GOLD, PANEL);
+    zui_rect r={30,96,264,13};
+    zui_field(&editor_ui,r,field ? palpath : path,43,1);
 }
 static void draw_path(void) {
     frame(pending == OPEN ? "OPEN FONT" : pending == SAVE_AS ? "SAVE A COPY" : "SAVE FONT");
-    label(30, 80, field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS", WHITE, PANEL);
+    zui_field_title(&editor_ui,30,80,field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS",1);
     path_value();
-    label(30, 121, "ENTER OK   DEL CLEAR   ESC CANCEL", WHITE, PANEL);
+    label(30, 112, "DEL CLEAR", WHITE, PANEL);
+    suite_button(30,129,84,"OK [ENTER]",1);
+    suite_button(190,129,88,"CANCEL [ESC]",0);
 }
 static byte has_ext(const char *p, const char *ext) {
     word n = strlen(p);
@@ -377,7 +381,8 @@ static void guarded(byte cmd) {
         mode = DISCARD;
         frame("DISCARD UNSAVED EDITS?");
         label(30, 91, "USE F2 FIRST TO KEEP THESE CHANGES", GOLD, PANEL);
-        label(30, 128, "Y DISCARD   N OR ESC CANCEL", WHITE, PANEL);
+        suite_button(30,129,84,"YES [Y]",1);
+        suite_button(180,129,112,"CANCEL [N/ESC]",0);
     } else begin(cmd);
 }
 static void depth_enter(void) {
@@ -403,7 +408,8 @@ static void rgb_draw(void) {
         zui_meter(&editor_ui, meter, (word)value * 50 / (i == 1 ? 63 : 31), rgb_channel == i);
     }
     label(30, 101, "LEFT/RIGHT CHANNEL   UP/DOWN VALUE", WHITE, PANEL);
-    label(30, 127, "ENTER APPLY   ESC CANCEL", WHITE, PANEL);
+    suite_button(30,129,84,"OK [ENTER]",1);
+    suite_button(190,129,88,"CANCEL [ESC]",0);
 }
 static void exact(void) {
     mode = EXACT;
@@ -433,18 +439,23 @@ static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
 static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
     "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
     "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
-static word menu_left(void) { return tab_x[menu] > 200 ? 200 : tab_x[menu]; }
+static void menu_geometry(zui_rect *r,byte first,byte count) {
+    zui_menu_rect(&editor_ui,r,tab_x[menu],120,first,count);
+}
 static void menu_row(byte i) {
-    suite_button(menu_left(), 12 + (i - menu_end[menu]) * 12, 120,
-        menu_labels[i], i == selection);
+    zui_rect r;
+    menu_geometry(&r,i-menu_end[menu],1);
+    zui_menu_row(&editor_ui,r,menu_labels[i],0,0,i==selection);
 }
 static void menu_draw(void) {
     menu_tab(menu, 1);
     for (byte i = menu_end[menu]; i < menu_end[menu + 1]; ++i) menu_row(i);
 }
 static void menu_restore(void) {
+    zui_rect r;
     menu_tab(menu, 0);
-    video_clip(menu_left(), 12, 120, (menu_end[menu+1] - menu_end[menu]) * 12);
+    menu_geometry(&r,0,menu_end[menu+1]-menu_end[menu]);
+    video_clip(r.x,r.y,r.w,r.h);
     box(0, 12, 320, 188, BG);
     canvas_content();
     palette_panel();
