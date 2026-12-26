@@ -17,10 +17,16 @@ def main():
     files = {
         'zfe.bin': (ROOT/'bin/zfe.bin').read_bytes(),
         'zfe-guide.txt': (ROOT/'docs/tf-guide.txt').read_bytes(),
+    }
+    for name, expected in {
         'arcade16.txt': (ROOT/'assets/arcade16.txt').read_bytes(),
         'arcade16.zts': b''.join(glyphs.get(i, bytes(32)) for i in range(256)),
         'arcade16.ztp': bytes.fromhex('0000 dfff'),
-    }
+    }.items():
+        sample = (ROOT/'examples'/name).read_bytes()
+        if sample != expected:
+            raise ValueError(f'outdated Arcade 16 example: {name}')
+        files[name] = sample
     with zipfile.ZipFile(args.output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))

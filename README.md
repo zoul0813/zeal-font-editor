@@ -9,7 +9,9 @@ can interrupt a save without returning an error to the editor.
 Unpack the TF-root ZIP to a writable TF. In ZShell run
 `T:/zfe.bin` (substitute the mounted TF drive letter). This is an application,
 not firmware. The ZIP includes the [keyboard guide](docs/tf-guide.txt), Arcade
-16's editable source and a 1bpp `.zts`/`.ztp` sample. At launch, use Up/Down and Enter, or Esc to return to ZShell.
+16's editable source and a 1bpp `.zts`/`.ztp` sample, also checked in under
+[`examples/`](examples/). When opening `arcade16.zts`, choose 1bpp and leave
+the palette path blank to use `arcade16.ztp` beside it. At launch, use Up/Down and Enter, or Esc to return to ZShell.
 
 - **Current VRAM Font:** edits a copy of the live 256-glyph font, without
   changing the live font. `.f12` is 8×12, 1bpp with the leftmost pixel at MSB.
