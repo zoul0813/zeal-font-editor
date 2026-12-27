@@ -48,16 +48,14 @@ def main():
     cli.add_argument('exports', type=Path)
     cli.add_argument('evidence', type=Path)
     cli.add_argument('--suite-conversions', action='store_true',
-        help='test descendants of the pinned editor baselines on the LAB-84 branch')
+        help='test revisions that contain the pinned editor baselines')
     args = cli.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='zfe-companions-') as name:
         tmp = Path(name)
         for repo, ref, exe in ((args.sprite, SPRITE, 'zse'), (args.tilemap, TILEMAP, 'ztme')):
             if args.suite_conversions:
-                subprocess.run(['git','-C',repo,'merge-base','--is-ancestor',ref,'HEAD'],check=True)
-                assert subprocess.check_output(['git','-C',repo,'branch','--show-current'],
-                                               text=True).strip() == 'feature/LAB-84-shared-editor-ui'
+                subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', ref, 'HEAD'], check=True)
             else:
                 assert subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip() == ref
             rom = tmp/f'{exe}.img'

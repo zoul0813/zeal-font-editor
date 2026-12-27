@@ -37,6 +37,9 @@ For the companion test, build the sprite editor at
 and the tilemap editor at `retro-lab/zeal-tilemap-editor`
 `3944d7182e82b76ae69bc9b6cc72cee11f8c6466` using ZDE in their own checkouts.
 The test opens actual exports at 512×4bpp and 256×8bpp in both programs.
+To test the current default-branch builds, use the same command with those
+checkouts and add `--suite-conversions`. Both checkouts must contain the pinned
+baseline commits.
 
 `tests/document_native.sh` exhausts RAM during candidate allocation and
 checks the active document survives. The file diagnostic checks a short
