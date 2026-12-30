@@ -1,11 +1,11 @@
 #include "editor.h"
-#include "video.h"
 #include <string.h>
+#include <zvb_hardware.h>
 
 FontDoc font;
 uint16_t glyph;
 uint8_t pixels[ZTS_PIXELS];
-static uint8_t captured[F12_BYTES], raw[ZTS_PIXELS];
+static uint8_t raw[ZTS_PIXELS];
 
 typedef struct {
     uint16_t slot, old, next, old_size, next_size;
@@ -15,8 +15,6 @@ typedef struct {
 #define UNREACHABLE 255
 static Edit edits[EDIT_LIMIT];
 static uint8_t tip, used, saved;
-
-void editor_capture(void) { capture_font(captured); }
 
 static void decode(uint16_t slot, uint8_t *out) {
     if (slot >= font.slots) { memset(out, 0, ZTS_PIXELS); return; }
@@ -47,8 +45,9 @@ void editor_pixels(uint16_t slot, uint8_t *out) {
 }
 
 const char *editor_open(uint8_t depth, const char *font_path, const char *palette_path) {
+    /* Bitmap editing leaves the VideoBoard's text font in place. */
     const char *error = depth ? doc_game(&font, depth, font_path, palette_path) :
-                                doc_text(&font, captured, font_path);
+        doc_text_from_vram(&font, font_path, VID_MEM_PHYS_ADDR_START >> 14, VID_MEM_FONT_OFFSET);
     if (!error) {
         tip = used = saved = 0;
         editor_select(font.slots > 65 ? 65 : 0);

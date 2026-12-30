@@ -73,7 +73,8 @@ static const char *failed(zos_dev_t fd, const char *message) {
     return message;
 }
 
-const char *doc_text(FontDoc *active, const uint8_t *vram_copy, const char *path) {
+static const char *load_text(FontDoc *active, const uint8_t *vram_copy, const char *path,
+                             uint8_t font_page, uint16_t font_offset) {
     zos_stat_t st;
     zos_dev_t fd = -1;
     uint16_t remaining = 0;
@@ -93,7 +94,8 @@ const char *doc_text(FontDoc *active, const uint8_t *vram_copy, const char *path
     staged.rgb[1] = 0xffdf;
     for (uint16_t off = 0; off < F12_BYTES; off += sizeof(io_buffer)) {
         uint16_t n = remaining > sizeof(io_buffer) ? sizeof(io_buffer) : remaining;
-        memcpy(io_buffer, vram_copy + off, sizeof(io_buffer));
+        if (vram_copy) memcpy(io_buffer, vram_copy + off, sizeof(io_buffer));
+        else window_copy(font_page, font_offset + off, io_buffer, sizeof(io_buffer), 0);
         if (n && !read_exact(fd, io_buffer, n)) return failed(fd, "F12 READ FAILED");
         window_copy(staged.pages[0], off, io_buffer, sizeof(io_buffer), 1);
         remaining -= n;
@@ -101,6 +103,14 @@ const char *doc_text(FontDoc *active, const uint8_t *vram_copy, const char *path
     if (fd >= 0 && close(fd)) return failed(-1, "F12 CLOSE FAILED");
     replace(active);
     return 0;
+}
+
+const char *doc_text(FontDoc *active, const uint8_t *vram_copy, const char *path) {
+    return load_text(active, vram_copy, path, 0, 0);
+}
+
+const char *doc_text_from_vram(FontDoc *active, const char *path, uint8_t page, uint16_t offset) {
+    return load_text(active, 0, path, page, offset);
 }
 
 static void default_palette(uint8_t depth) {

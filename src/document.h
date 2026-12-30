@@ -13,6 +13,7 @@ typedef struct {
 
 void doc_drop(FontDoc *doc);
 const char *doc_text(FontDoc *active, const uint8_t *vram_copy, const char *path);
+const char *doc_text_from_vram(FontDoc *active, const char *path, uint8_t page, uint16_t offset);
 const char *doc_game(FontDoc *active, uint8_t depth, const char *zts, const char *ztp);
 uint16_t doc_stride(const FontDoc *doc);
 void doc_read(const FontDoc *doc, uint16_t slot, uint8_t *raw);

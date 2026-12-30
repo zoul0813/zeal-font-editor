@@ -475,17 +475,61 @@ static void menu_result(byte result) {
     mode = EDIT;
     if (result != ZUI_MENU_CLOSED) command(result);
 }
+static byte mouse_canvas(byte press) {
+    static byte stroke;
+    word x = mouse.x, y = mouse.y;
+    byte next_x, next_y;
+    if (press) stroke = 0;
+    if (!mouse.buttons || mode != EDIT) { stroke = 0; return 0; }
+    if (x < px(0) || x >= px(side()) || y < py(0) || y >= py(height())) return 0;
+    if (press) stroke = mouse.buttons & MOUSE_BTN_RIGHT ? CLEAR : PAINT;
+    if (!stroke) return 0;
+    next_x = (x - px(0)) / pitch();
+    next_y = (y - py(0)) / pitch();
+    if (focus) {
+        focus = 0;
+        swatch(absolute_ink() - swatch_start());
+        if (cx == next_x && cy == next_y) cell(cx, cy, 1);
+    }
+    if (cx != next_x || cy != next_y) {
+        cell(cx, cy, 0);
+        cx = next_x;
+        cy = next_y;
+        cell(cx, cy, 1);
+    } else if (!press) return 1;
+    command(stroke);
+    return 1;
+}
+
 static void mouse_poll(void) {
-    byte previous = mouse.buttons;
+    byte pressed, previous = mouse.buttons;
     if (!zui_mouse_poll(&mouse)) return;
-    if ((mouse.buttons & MOUSE_BTN_LEFT) && !(previous & MOUSE_BTN_LEFT)) {
+    pressed = mouse.buttons & ~previous;
+    if (!mouse_canvas(pressed) && (pressed & MOUSE_BTN_LEFT)) {
+        word x = mouse.x, y = mouse.y;
         if (mode == MENU)
-            menu_result(zui_dropdown_click(&editor_menu, &dropdown, mouse.x, mouse.y));
-        else if (mode == EDIT) {
-            byte tab = zui_dropdown_tab_at(&editor_menu, mouse.x, mouse.y);
+            menu_result(zui_dropdown_click(&editor_menu, &dropdown, x, y));
+        else if (mode == START && x >= 44 && x < 276 && y >= 56 && y < 120) {
+            startup_choice = (y - 56) / 16;
+            command(ACCEPT);
+        } else if (mode == BROWSER && x >= 16 && x < 304 && y >= 22 && y < 166) {
+            word id = (candidate & 0xff80u) + (y - 22) / 18 * 16 + (x - 16) / 18;
+            if (id < font.slots) { candidate = id; command(ACCEPT); }
+        } else if (mode == EDIT) {
+            byte tab = zui_dropdown_tab_at(&editor_menu, x, y);
             if (tab != ZUI_MENU_CLOSED) {
                 mode = MENU;
                 zui_dropdown_open(&editor_menu, &dropdown, tab);
+            } else if (font.depth && x >= 174 && x < 302 && y >= 100 && y < 164) {
+                byte i = (y - 100) / 8 * 16 + (x - 174) / 8;
+                if (i < swatch_count()) {
+                    byte old = absolute_ink() - swatch_start();
+                    ink = font.depth == 4 ? i : swatch_start() + i;
+                    eraser = 0;
+                    swatch(old);
+                    swatch(i);
+                    footer();
+                }
             }
         }
     }
@@ -762,7 +806,6 @@ void editor_poll(void) {
     if (running) mouse_poll();
 }
 int main(int argc, char **argv) {
-    editor_capture();
     if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK))) return 1;
     video_start();
     zui_mouse_open(&mouse, &editor_ui, cursor_transfer);

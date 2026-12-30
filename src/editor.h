@@ -5,7 +5,6 @@
 extern FontDoc font;
 extern uint16_t glyph;
 extern uint8_t pixels[ZTS_PIXELS];
-void editor_capture(void);
 const char *editor_new(uint8_t depth);
 const char *editor_open(uint8_t depth, const char *font_path, const char *palette_path);
 void editor_select(uint16_t slot);
