@@ -27,8 +27,8 @@ the palette path blank to use `arcade16.ztp` beside it. At launch, use Up/Down a
   or select a different palette. Missing entries use defaults; editing a
   missing entry explicitly extends the stored palette. At 4bpp, bank
   selection changes preview/edit colors without remapping the tile data.
-- F3 browses glyphs, Space paints and F2 saves; F1 opens help. F10 opens
-  menus, including Glyph > Append Blank. Keyboard only. Undo/redo tracks
+- F3 browses glyphs, Space paints and F2 saves. F1 opens help. Open menus
+  with F10 or click a tab with a ZealOS `#MOUS` mouse. Undo/redo tracks
   the last 20 pixel/palette edits. An append does not shift existing slots.
 - Overwrite requires confirmation. The editor keeps recovery copies before
   replacing originals; paired ZTS/ZTP writes are not atomic. An existing

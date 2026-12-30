@@ -46,6 +46,20 @@ void span(word x, byte y, const byte *pixels, word width) {
     }
     window_copy(page, offset, (void *)pixels, width, 1);
 }
+void cursor_transfer(void *target, word x, word y, byte w, byte h, byte *data, byte store) {
+    word address = y * 320u + x;
+    (void)target;
+    while (h--) {
+        word offset = address & (PAGE_BYTES - 1), room = PAGE_BYTES - offset;
+        byte page = BITMAP_PAGE + (address >> 14);
+        if (w > room) {
+            window_copy(page, offset, data, room, store);
+            window_copy(page + 1, 0, data + room, w - room, store);
+        } else window_copy(page, offset, data, w, store);
+        address += 320;
+        data += 8;
+    }
+}
 static byte line[320];
 void box(word x, byte y, word w, byte h, byte ink) {
     if (!video_visible(x, y, w, h)) return;

@@ -16,4 +16,5 @@ void box(word x, byte y, word w, byte h, byte ink);
 void outline(word x, byte y, word w, byte h, byte ink);
 void label(word x, byte y, const char *s, byte ink, byte paper);
 char *decimal(char *s, word n);
+void cursor_transfer(void *, word x, word y, byte w, byte h, byte *data, byte store);
 #endif

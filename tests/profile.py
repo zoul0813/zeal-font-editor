@@ -57,20 +57,25 @@ def main():
                 app.do(f'wb {addr:#x}'+marker)
 
             def measure(key, symbol, expected):
-                before = app.byte(symbol)
+                def value():
+                    if symbol == 'dropdown-row':
+                        return app.do('rb _dropdown 2')['bytes'][1]
+                    return app.byte(symbol)
+
+                before = value()
                 assert before != expected
                 for attempt in range(4):
                     app.do(f'run {650000 + attempt * 97331}')
                     app.do(f'press {key}')
                     start = app.do('until _dispatch_key 1500000')['tstates']
                     end = app.ready(100_000_000)['tstates']
-                    got = app.byte(symbol)
+                    got = value()
                     app.do(f'release {key}')
                     app.do('run 650000')
                     app.ready()
                     if got == expected:
                         return end - start
-                    assert got == before and app.byte(symbol) == before, (key, got, expected)
+                    assert got == before and value() == before, (key, got, expected)
                     app.retries += 1
                 raise AssertionError((key, symbol, expected))
 
@@ -79,19 +84,18 @@ def main():
             baseline = frame('edited')
             for key, symbol, expected, name in (
                 ('F10', '_mode', 5, 'file-menu'),
-                ('DOWN', '_selection', 1, 'file-menu-move'),
-                ('RIGHT', '_menu', 1, 'edit-menu'),
-                ('RIGHT', '_menu', 2, 'glyph-menu'),
-                ('RIGHT', '_menu', 3, 'palette-menu'),
-                ('RIGHT', '_menu', 4, 'view-menu'),
+                ('DOWN', 'dropdown-row', 1, 'file-menu-move'),
+                ('RIGHT', '_dropdown', 1, 'edit-menu'),
+                ('RIGHT', '_dropdown', 2, 'glyph-menu'),
+                ('RIGHT', '_dropdown', 3, 'palette-menu'),
+                ('RIGHT', '_dropdown', 4, 'view-menu'),
                 ('ESC', '_mode', 1, 'menu-closed'),
             ):
                 print(f'{name}: {measure(key, symbol, expected):,} T-states, dispatch → next poll')
-                assert app.byte(symbol) == expected
                 result = frame(name)
                 if name == 'file-menu': first = result
                 if name == 'file-menu-move': damage(first, result, (27,12,120,24))
-                if name == 'edit-menu': damage(baseline, result, (69,2,121,58))
+                if name == 'edit-menu': damage(baseline, result, (69,0,28,11), (69,12,120,48))
                 if name == 'menu-closed': assert result == baseline
             print('PASS: startup and menu highlight damage bounded; all five dropdowns restore exact canvas')
             print(f"glyph A → 255: {measure('END', '_glyph', 255):,} T-states, dispatch → next poll")

@@ -1,5 +1,6 @@
 #include "suite_ui.h"
 #include "video.h"
+#include "zeal_ui_mouse.h"
 #include "editor.h"
 #include "save.h"
 #include <string.h>
@@ -9,7 +10,9 @@
 
 static byte cy, grid = 1, focus, eraser, running = 1;
 byte mode, bits, field, palette_page, cx; /* Link-visible for native workflow assertions. */
-byte startup_choice, menu, selection; /* Native keyboard regression checkpoints. */
+byte startup_choice; /* Native keyboard regression checkpoint. */
+zui_dropdown dropdown;
+static zui_mouse mouse;
 static byte ink = 1, pending, shift, ctrl;
 static byte rgb_channel, last_press, idle_polls, mode_changed_on_press;
 static word rgb_draft, candidate;
@@ -138,13 +141,13 @@ static void glyph_info(void) {
     box(174, 35, 84, 7, PANEL);
     id_label(glyph, 174, 35, PANEL);
 }
-static const char *const tabs[] = {"FILE", "EDIT", "GLYPH", "PALETTE", "VIEW"};
-static const byte tab_x[] = {27, 69, 111, 159, 219};
-static void menu_tab(byte tab, byte active) {
-    zui_rect r={tab_x[tab],editor_ui.layout->header.y,
-        4+strlen(tabs[tab])*editor_ui.theme->font.advance,editor_ui.layout->header.h};
-    zui_menu_tab(&editor_ui,r,tabs[tab],active);
-}
+static const zui_dropdown_tab tabs[] = {
+    {"FILE",27,28,0,6}, {"EDIT",69,28,6,4}, {"GLYPH",111,34,10,2},
+    {"PALETTE",159,46,12,3}, {"VIEW",219,28,15,3}
+};
+static void menu_item(byte index, zui_dropdown_item *item);
+static void menu_restore(const zui_rect *r);
+static const zui_dropdown_bar editor_menu = {&editor_ui, tabs, menu_item, menu_restore, 5, 120};
 static void canvas_content(void) {
     box(164, 28, 148, 144, PANEL);
     glyph_info();
@@ -161,7 +164,7 @@ static void canvas(void) {
     box(0, 0, 320, 200, BG);
     zui_fill(&editor_ui, editor_ui.layout->header, PANEL);
     label(2, 2, "ZFE", MINT, PANEL);
-    for (byte i = 0; i < 5; ++i) menu_tab(i, 0);
+    zui_dropdown_tabs(&editor_menu);
     canvas_content();
     palette_panel();
     footer();
@@ -432,34 +435,45 @@ static void help(void) {
     label(30, 121, "CTRL-Z UNDO   CTRL-Y REDO   ESC RETURN", WHITE, PANEL);
     label(30, 132, "O OPEN   F2 SAVE   A COPY   Q EXIT", WHITE, PANEL);
 }
-static const byte menu_end[] = {0,6,10,12,15,18};
 static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
     ERASE, SAMPLE, UNDO, REDO, BROWSE, APPEND, COLOR, PALPAGE, FOCUS,
     GRID, EXACT_VIEW, GUIDE};
 static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
     "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
     "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
-static void menu_geometry(zui_rect *r,byte first,byte count) {
-    zui_menu_rect(&editor_ui,r,tab_x[menu],120,first,count);
+static void menu_item(byte index, zui_dropdown_item *item) {
+    item->command = menu_actions[index];
+    item->label = menu_labels[index];
+    item->shortcut = 0;
+    item->checked = 0;
 }
-static void menu_row(byte i) {
-    zui_rect r;
-    menu_geometry(&r,i-menu_end[menu],1);
-    zui_menu_row(&editor_ui,r,menu_labels[i],0,0,i==selection);
-}
-static void menu_draw(void) {
-    menu_tab(menu, 1);
-    for (byte i = menu_end[menu]; i < menu_end[menu + 1]; ++i) menu_row(i);
-}
-static void menu_restore(void) {
-    zui_rect r;
-    menu_tab(menu, 0);
-    menu_geometry(&r,0,menu_end[menu+1]-menu_end[menu]);
-    video_clip(r.x,r.y,r.w,r.h);
+static void menu_restore(const zui_rect *r) {
+    video_clip(r->x,r->y,r->w,r->h);
     box(0, 12, 320, 188, BG);
     canvas_content();
     palette_panel();
     video_clip(0, 0, 0, 0);
+}
+static void menu_result(byte result) {
+    if (result == ZUI_MENU_OPEN) return;
+    mode = EDIT;
+    if (result != ZUI_MENU_CLOSED) command(result);
+}
+static void mouse_poll(void) {
+    byte previous = mouse.buttons;
+    if (!zui_mouse_poll(&mouse)) return;
+    if ((mouse.buttons & MOUSE_BTN_LEFT) && !(previous & MOUSE_BTN_LEFT)) {
+        if (mode == MENU)
+            menu_result(zui_dropdown_click(&editor_menu, &dropdown, mouse.x, mouse.y));
+        else if (mode == EDIT) {
+            byte tab = zui_dropdown_tab_at(&editor_menu, mouse.x, mouse.y);
+            if (tab != ZUI_MENU_CLOSED) {
+                mode = MENU;
+                zui_dropdown_open(&editor_menu, &dropdown, tab);
+            }
+        }
+    }
+    if (mode != EXACT) zui_mouse_show(&mouse);
 }
 static void go(word slot) {
     if (slot >= font.slots || slot == glyph) return;
@@ -534,24 +548,12 @@ static void command(byte cmd) {
         return;
     }
     if (mode == MENU) {
-        if (cmd == CANCEL) { menu_restore(); mode = EDIT; }
-        else if (cmd == ACCEPT) {
-            byte option = menu_actions[selection];
-            menu_restore();
-            mode = EDIT;
-            command(option);
-        } else if (cmd == LEFT || cmd == RIGHT) {
-            menu_restore();
-            menu = (menu + (cmd == RIGHT ? 1 : 4)) % 5;
-            selection = menu_end[menu];
-            menu_draw();
-        } else if (cmd == UP || cmd == DOWN) {
-            byte lo = menu_end[menu], hi = menu_end[menu + 1] - 1;
-            byte old = selection;
-            selection = cmd == UP ? (selection == lo ? hi : selection - 1) : (selection == hi ? lo : selection + 1);
-            menu_row(old);
-            menu_row(selection);
-        }
+        static const byte keys[] = {ZUI_MENU_LEFT, ZUI_MENU_RIGHT, ZUI_MENU_UP, ZUI_MENU_DOWN};
+        byte result;
+        if (cmd > DOWN && cmd != CANCEL && cmd != ACCEPT && cmd != MENUS) return;
+        result = zui_dropdown_key(&editor_menu, &dropdown, cmd <= DOWN ? keys[cmd] :
+            cmd == ACCEPT ? ZUI_MENU_ACCEPT : ZUI_MENU_CANCEL);
+        menu_result(result);
         return;
     }
     if (mode == START && (cmd == UP || cmd == DOWN || cmd == ACCEPT)) {
@@ -615,7 +617,7 @@ static void command(byte cmd) {
     case COLOR:
         if (font.depth) { mode = RGB; rgb_channel = 0; rgb_draft = font.rgb[absolute_ink()]; rgb_draw(); }
         break;
-    case MENUS: mode = MENU; menu = selection = 0; menu_draw(); break;
+    case MENUS: mode = MENU; zui_dropdown_open(&editor_menu, &dropdown, 0); break;
     case APPEND: {
         const char *err = editor_append();
         if (err) notice(err);
@@ -693,6 +695,7 @@ void editor_poll(void) {
     if (read(DEV_STDIN, keys, &n)) { running = 0; return; }
     if (!n) {
         if (idle_polls < 255) ++idle_polls;
+        mouse_poll();
         return;
     }
     for (word i = 0; i < n && running; ++i) {
@@ -711,6 +714,7 @@ void editor_poll(void) {
             idle_polls = 0;
             if (deliver) {
                 byte before = mode;
+                zui_mouse_hide(&mouse);
                 dispatch_key(k);
                 /* A repeated make from a confirmation must not become text
                  * in the path field that the same key just opened. */
@@ -719,14 +723,17 @@ void editor_poll(void) {
         }
         release = 0;
     }
+    if (running) mouse_poll();
 }
 int main(void) {
     editor_capture();
     if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK))) return 1;
     video_start();
+    zui_mouse_open(&mouse, &editor_ui, cursor_transfer);
     video_palette(font.rgb, 0);
     start_screen();
     while (running) editor_poll();
+    zui_mouse_close(&mouse);
     doc_drop(&font);
     ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
     video_stop();
