@@ -11,7 +11,7 @@ target_include_directories(zfe PRIVATE $ENV{ZVB_SDK_PATH}/include)
 target_compile_options(zfe PRIVATE --opt-code-size)
 target_link_libraries(zfe PRIVATE zvb_gfx)
 zos_use(zui)
-find_package(ZUI CONFIG REQUIRED COMPONENTS SuiteTheme Dropdown)
+find_package(ZUI CONFIG REQUIRED COMPONENTS SuiteTheme Dropdown Forms)
 target_link_libraries(zfe PRIVATE ZUI::Core ZUI::SuiteTheme)
 zos_add_outputs(zfe)
 

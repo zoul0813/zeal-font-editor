@@ -1,6 +1,8 @@
 #include "suite_ui.h"
 #include "video.h"
 #include "zeal_ui_mouse.h"
+#include "zeal_ui_form.h"
+#include <zvb_hardware.h>
 #include "editor.h"
 #include "save.h"
 #include <string.h>
@@ -19,6 +21,9 @@ static word rgb_draft, candidate;
 static const char *message;
 static char digits[4];
 static char filename[PATH_MAX], palname[PATH_MAX], path[PATH_MAX], palpath[PATH_MAX];
+static zui_text_dialog path_dialog;
+static zui_form_state path_state;
+static byte path_dirty, path_submit, path_warning, caps_lock, caps_down;
 static byte thumb[ZTS_PIXELS];
 
 enum { START, EDIT, BROWSER, EXACT, RGB, MENU, HELP, FILE_PATH, DEPTH, NOTICE, DISCARD, OVERWRITE };
@@ -263,15 +268,22 @@ static void draw_depth(void) {
     label(30, 109, "ARROWS OR 1/2/4/8   ENTER SELECT", WHITE, PANEL);
     label(30, 129, "ESC CANCEL", WHITE, PANEL);
 }
-static void path_value(void) {
-    zui_rect r={30,96,264,13};
-    zui_field(&editor_ui,r,field ? palpath : path,43,1);
+static void path_message(const char *error) {
+    box(30, 112, 258, 7, PANEL);
+    label(30, 112, error ? error : "DEL CLEAR", error ? GOLD : WHITE, PANEL);
+    path_warning = !!error;
 }
 static void draw_path(void) {
-    frame(pending == OPEN ? "OPEN FONT" : pending == SAVE_AS ? "SAVE A COPY" : "SAVE FONT");
-    zui_field_title(&editor_ui,30,80,field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS",1);
-    path_value();
-    label(30, 112, "DEL CLEAR", WHITE, PANEL);
+    const zui_rect area = {20, 54, 280, 100};
+    zui_path_dialog_init(&path_dialog, &area, pending != OPEN,
+        field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS",
+        field ? palpath : path, PATH_MAX);
+    path_dialog.form.title = pending == OPEN ? "OPEN FONT" : pending == SAVE_AS ? "SAVE A COPY" : "SAVE FONT";
+    path_dialog.form.hint = 0;
+    memset(&path_state, 0, sizeof path_state);
+    path_dirty = path_submit = 0;
+    zui_form_draw(&editor_ui, &path_dialog.form, &path_state);
+    path_message(0);
     suite_button(30,129,84,"OK [ENTER]",1);
     suite_button(190,129,88,"CANCEL [ESC]",0);
 }
@@ -313,15 +325,18 @@ static void save_ready(void) {
 static void path_enter(void) {
     if (!field) {
         if (*path == '#' || (!has_ext(path, "f12") && !has_ext(path, "zts"))) {
-            notice("USE A .F12 OR .ZTS PATH");
+            path_message("USE A .F12 OR .ZTS PATH");
             return;
         }
         if (pending != OPEN && !has_ext(path, font.depth ? "zts" : "f12")) {
-            notice("PATH EXTENSION DOES NOT MATCH THE FONT");
+            path_message("PATH EXTENSION DOES NOT MATCH THE FONT");
             return;
         }
         if (has_ext(path, "f12")) {
-            if (pending == OPEN) chosen(editor_open(0, path, 0));
+            if (pending == OPEN) {
+                const char *error = editor_open(0, path, 0);
+                if (error) path_message(error); else chosen(0);
+            }
             else save_ready();
         } else {
             field = 1;
@@ -329,7 +344,7 @@ static void path_enter(void) {
         }
     } else {
         if (*palpath == '#' || (*palpath && !has_ext(palpath, "ztp"))) {
-            notice("USE A .ZTP PALETTE PATH");
+            path_message("USE A .ZTP PALETTE PATH");
             return;
         }
         if (pending == OPEN) { draw_depth(); mode = DEPTH; }
@@ -376,6 +391,7 @@ static void begin(byte cmd) {
     path[0] = palpath[0] = 0;
     suggest_path(cmd);
     mode = FILE_PATH;
+    shift = 0;
     draw_path();
 }
 static void guarded(byte cmd) {
@@ -652,21 +668,20 @@ void dispatch_key(byte k) {
         return;
     }
     if (mode == FILE_PATH) {
-        char *s = field ? palpath : path;
-        word n = strlen(s);
-        if (k == '\n') { path_enter(); return; }
-        if (k == KB_DELETE) *s = 0;
-        else if (k == '\b' && n) s[n - 1] = 0;
-        else if (k >= 32 && k <= 126 && n < PATH_MAX - 1) {
-            if (shift) {
-                if (k >= 'a' && k <= 'z') k -= 32;
-                else if (k == ';') k = ':';
-                else if (k == '-') k = '_';
-            }
-            s[n] = k;
-            s[n + 1] = 0;
-        } else return;
-        path_value();
+        byte event, result;
+        if (path_submit) return;
+        if (k == '\n') event = ZUI_FORM_ENTER;
+        else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
+        else if (k == '\b') event = ZUI_FORM_BACKSPACE;
+        else {
+            event = ZUI_FORM_TYPE;
+            if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
+            else if (shift && k == ';') k = ':';
+            else if (shift && k == '-') k = '_';
+        }
+        result = zui_form_key(&path_dialog.form, &path_state, event, k);
+        if (result == ZUI_FORM_ACCEPT) path_submit = 1;
+        else if (result == ZUI_FORM_FIELD_CHANGED) path_dirty = 1;
         return;
     }
     if (mode == DEPTH) {
@@ -686,52 +701,83 @@ void dispatch_key(byte k) {
 /* Keep raw keyboard decoding out of both action and hit-coordinate code. */
 static byte repeats(byte keycode) {
     return (keycode >= KB_UP_ARROW && keycode <= KB_RIGHT_ARROW) ||
-           keycode == ' ' || keycode == '\b' ||
-           (mode == FILE_PATH && keycode >= 32 && keycode <= 126);
+           keycode == ' ' || keycode == '\b';
+}
+static void flush_path(byte input) {
+    static byte quiet, was_blank;
+    byte blank;
+    if (mode != FILE_PATH || !(path_submit || path_dirty)) return;
+    blank = (zvb_ctrl_status & (1u << ZVB_CTRL_STATUS_VBLANK_BIT)) != 0;
+    if (input) quiet = 0;
+    else if (blank && !was_blank) ++quiet;
+    was_blank = blank;
+    if (quiet < (shift ? 4 : 2)) return;
+    zui_mouse_hide(&mouse);
+    if (path_submit) { path_submit = 0; path_enter(); }
+    else {
+        path_dirty = 0;
+        if (path_warning) path_message(0);
+        zui_form_draw_field(&editor_ui, &path_dialog.form, &path_state, 0);
+    }
 }
 void editor_poll(void) {
-    byte keys[16], release = 0;
-    word n = sizeof(keys);
-    if (read(DEV_STDIN, keys, &n)) { running = 0; return; }
-    if (!n) {
-        if (idle_polls < 255) ++idle_polls;
-        mouse_poll();
-        return;
-    }
-    for (word i = 0; i < n && running; ++i) {
-        byte k = keys[i];
-        if (k == KB_RELEASED) { release = 1; continue; }
-        if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) shift = !release;
-        else if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL) ctrl = !release;
-        else if (release) { if (k == last_press) last_press = 0; }
-        else {
-            /* Some raw-input paths deliver a second make without a break
-             * around redraws. Do not execute a modal/toggle command twice.
-             * A true break, another key or sustained quiet rearms it. */
-            byte deliver = k != last_press || idle_polls == 255 ||
-                           (!mode_changed_on_press && repeats(k));
-            last_press = k;
-            idle_polls = 0;
-            if (deliver) {
-                byte before = mode;
-                zui_mouse_hide(&mouse);
-                dispatch_key(k);
-                /* A repeated make from a confirmation must not become text
-                 * in the path field that the same key just opened. */
-                mode_changed_on_press = before != mode;
+    static byte release;
+    byte keys[64], input = 0;
+    word n;
+    do {
+        n = sizeof keys;
+        if (read(DEV_STDIN, keys, &n)) { running = 0; return; }
+        if (n) input = 1;
+        for (word i = 0; i < n && running; ++i) {
+            byte k = keys[i];
+            if (k == KB_RELEASED) { release = 1; continue; }
+            if (k == KB_NUMPAD_ENTER) k = '\n';
+            if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) {
+                byte mask = k == KB_LEFT_SHIFT ? 1 : 2;
+                if (release) shift &= ~mask; else shift |= mask;
+            } else if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL) ctrl = !release;
+            else if (k == KB_CAPS_LOCK) {
+                if (!release && !caps_down) caps_lock ^= 1;
+                caps_down = !release;
+            } else if (release) { if (k == last_press) last_press = 0; }
+            else {
+                /* A held confirmation must not become text or accept a second prompt. */
+                byte deliver = k != last_press || (mode != FILE_PATH && idle_polls == 255) ||
+                               (!mode_changed_on_press && repeats(k));
+                last_press = k;
+                idle_polls = 0;
+                if (deliver) {
+                    byte before = mode;
+                    zui_mouse_hide(&mouse);
+                    if (mode == FILE_PATH && k == KB_NUMPAD_DOT) k = '.';
+                    dispatch_key(k);
+                    mode_changed_on_press = before != mode;
+                }
             }
+            release = 0;
         }
-        release = 0;
-    }
+    } while (n && running && mode == FILE_PATH);
+    if (!input && idle_polls < 255) ++idle_polls;
+    flush_path(input);
     if (running) mouse_poll();
 }
-int main(void) {
+int main(int argc, char **argv) {
     editor_capture();
     if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK))) return 1;
     video_start();
     zui_mouse_open(&mouse, &editor_ui, cursor_transfer);
     video_palette(font.rgb, 0);
     start_screen();
+    if (argc && argv && argv[0] && *argv[0]) {
+        if (strlen(argv[0]) >= sizeof path) notice("PATH TOO LONG");
+        else {
+            strcpy(path, argv[0]);
+            pending = OPEN;
+            mode = FILE_PATH;
+            draw_path();
+            path_enter();
+        }
+    }
     while (running) editor_poll();
     zui_mouse_close(&mouse);
     doc_drop(&font);

@@ -11,7 +11,10 @@ Unpack the TF-root ZIP to a writable TF. In ZShell run
 not firmware. The ZIP includes the [keyboard guide](docs/tf-guide.txt), Arcade
 16's editable source and a 1bpp `.zts`/`.ztp` sample, also checked in under
 [`examples/`](examples/). When opening `arcade16.zts`, choose 1bpp and leave
-the palette path blank to use `arcade16.ztp` beside it. At launch, use Up/Down and Enter, or Esc to return to ZShell.
+the palette path blank to use `arcade16.ztp` beside it. At launch, use Up/Down
+and Enter, or Esc to return to ZShell. Pass a path to open a file at launch,
+for example `T:/zfe.bin T:/font.f12`. A `.zts` path opens the palette and
+depth prompts.
 
 - **Current VRAM Font:** edits a copy of the live 256-glyph font, without
   changing the live font. `.f12` is 8×12, 1bpp with the leftmost pixel at MSB.
