@@ -15,6 +15,7 @@ def main():
     args = parser.parse_args()
     glyphs = read_glyphs(ROOT/'assets/arcade16.txt')
     files = {
+        'LICENSE': (ROOT/'LICENSE').read_bytes(),
         'zfe.bin': (ROOT/'bin/zfe.bin').read_bytes(),
         'zfe-guide.txt': (ROOT/'docs/tf-guide.txt').read_bytes(),
     }

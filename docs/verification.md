@@ -32,9 +32,9 @@ python3 tools/package.py preview-output/zfe-engineering.zip
 python3 tests/package_workflow.py preview-output/zfe-engineering.zip
 ```
 
-For the companion test, build the sprite editor at
-`zoul0813/zeal-sprite-editor` `a4e0008f5305c0b75b4d9faf1f4bdec25a7b7eab`
-and the tilemap editor at `retro-lab/zeal-tilemap-editor`
+For the companion test, build [Sprite Editor](https://github.com/zoul0813/zeal-sprite-editor)
+at `a4e0008f5305c0b75b4d9faf1f4bdec25a7b7eab`
+and [Tilemap Editor](https://github.com/zoul0813/zeal-tilemap-editor) at
 `3944d7182e82b76ae69bc9b6cc72cee11f8c6466` using ZDE in their own checkouts.
 The test opens actual exports at 512×4bpp and 256×8bpp in both programs.
 To test the current default-branch builds, use the same command with those

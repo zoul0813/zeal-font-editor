@@ -20,9 +20,10 @@ def main():
     args = parser.parse_args()
     rom = Path(os.environ['ZEAL_OS_ROM'])
     with zipfile.ZipFile(args.zip) as archive:
-        assert sorted(archive.namelist()) == ['arcade16.txt','arcade16.ztp','arcade16.zts','zfe-guide.txt','zfe.bin']
+        assert sorted(archive.namelist()) == ['LICENSE','arcade16.txt','arcade16.ztp','arcade16.zts','zfe-guide.txt','zfe.bin']
         assert archive.testzip() is None
         members = {name: archive.read(name) for name in archive.namelist()}
+    assert members['LICENSE'] == (ROOT/'LICENSE').read_bytes()
     assert sha256(members['zfe.bin']).digest() == sha256((ROOT/'bin/zfe.bin').read_bytes()).digest()
     with tempfile.TemporaryDirectory(prefix='zfe-package-') as directory:
         tmp = Path(directory)
