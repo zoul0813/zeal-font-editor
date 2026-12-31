@@ -31,6 +31,8 @@ enum { LEFT, RIGHT, UP, DOWN, PREV, NEXT, FIRST, LAST, BROWSE, ACCEPT, CANCEL,
        PAINT, CLEAR, GRID, PALPAGE, FOCUS, OPEN, SAVE, SAVE_AS, GUIDE, LIVE,
        NEW_GAME, MENUS, COLOR, EXACT_VIEW, ERASE, SAMPLE, UNDO, REDO, APPEND, QUIT };
 static void command(byte cmd);
+void dispatch_key(byte k);
+static void menu_restore(const zui_rect *r);
 static byte side(void) { return font.depth ? 16 : 8; }
 static byte height(void) { return font.depth ? 16 : 12; }
 static byte pitch(void) { return font.depth ? 9 : 12; }
@@ -151,7 +153,6 @@ static const zui_dropdown_tab tabs[] = {
     {"PALETTE",159,46,12,3}, {"VIEW",219,28,15,3}
 };
 static void menu_item(byte index, zui_dropdown_item *item);
-static void menu_restore(const zui_rect *r);
 static const zui_dropdown_bar editor_menu = {&editor_ui, tabs, menu_item, menu_restore, 5, 120};
 static void canvas_content(void) {
     box(164, 28, 148, 144, PANEL);
@@ -221,13 +222,28 @@ static void start_screen(void) {
     box(0, 180, 320, 20, PANEL);
     label(8, 189, "UP/DOWN MOVE   ENTER SELECT   ESC EXIT", WHITE, PANEL);
 }
+static const zui_rect modal_area = {20, 54, 280, 100};
+static const zui_rect modal_ok = {30,129,84,12}, modal_cancel = {190,129,88,12};
+static const zui_rect confirm_cancel = {180,129,112,12}, help_close = {226,129,62,12};
+static void modal_button(const zui_rect *area, const char *label, byte selected) {
+    zui_button(&editor_ui, *area, label, selected);
+}
 static void frame(const char *title) {
-    suite_dialog(20, 54, 280, 100, title);
+    zui_dialog(&editor_ui, modal_area, title);
 }
 static void back(void) {
     video_palette(font.rgb, 0);
     if (!font.used) start_screen();
     else { mode = EDIT; canvas(); }
+}
+static void dismiss(void) {
+    zui_rect area;
+    if (!font.used) { start_screen(); return; }
+    area = modal_area;
+    area.w += 2;
+    area.h += 2;
+    mode = EDIT;
+    menu_restore(&area);
 }
 static void notice(const char *s) {
     message = s;
@@ -248,7 +264,7 @@ static void notice(const char *s) {
         label(30, 105, tail(path, 44), WHITE, PANEL);
         if (font.depth && *palpath) label(30, 116, tail(palpath, 44), WHITE, PANEL);
     }
-    suite_button(30,129,84,"OK [ENTER]",1);
+    modal_button(&modal_ok,"OK [ENTER]",1);
 }
 static void chosen(const char *err) {
     if (err) { notice(err); return; }
@@ -266,7 +282,8 @@ static void draw_depth(void) {
     frame(pending == OPEN ? "OPEN RAW ZTS: CHOOSE DEPTH" : "NEW GAME FONT: CHOOSE DEPTH");
     label(30, 86, s, GOLD, PANEL);
     label(30, 109, "ARROWS OR 1/2/4/8   ENTER SELECT", WHITE, PANEL);
-    label(30, 129, "ESC CANCEL", WHITE, PANEL);
+    modal_button(&modal_ok,"OK [ENTER]",1);
+    modal_button(&modal_cancel,"CANCEL [ESC]",0);
 }
 static void path_message(const char *error) {
     box(30, 112, 258, 7, PANEL);
@@ -274,8 +291,7 @@ static void path_message(const char *error) {
     path_warning = !!error;
 }
 static void draw_path(void) {
-    const zui_rect area = {20, 54, 280, 100};
-    zui_path_dialog_init(&path_dialog, &area, pending != OPEN,
+    zui_path_dialog_init(&path_dialog, &modal_area, pending != OPEN,
         field ? "PALETTE PATH / BLANK FOR SAME STEM" : "FONT PATH / .F12 OR .ZTS",
         field ? palpath : path, PATH_MAX);
     path_dialog.form.title = pending == OPEN ? "OPEN FONT" : pending == SAVE_AS ? "SAVE A COPY" : "SAVE FONT";
@@ -284,8 +300,8 @@ static void draw_path(void) {
     path_dirty = path_submit = 0;
     zui_form_draw(&editor_ui, &path_dialog.form, &path_state);
     path_message(0);
-    suite_button(30,129,84,"OK [ENTER]",1);
-    suite_button(190,129,88,"CANCEL [ESC]",0);
+    modal_button(&modal_ok,"OK [ENTER]",1);
+    modal_button(&modal_cancel,"CANCEL [ESC]",0);
 }
 static byte has_ext(const char *p, const char *ext) {
     word n = strlen(p);
@@ -309,8 +325,10 @@ static void saved(byte overwrite) {
             editor_saved();
         }
     }
-    if (err) notice(err);
-    else back();
+    if (err) {
+        if (complete) footer();
+        notice(err);
+    } else back();
 }
 static void save_ready(void) {
     zos_stat_t st;
@@ -319,7 +337,8 @@ static void save_ready(void) {
         frame("OVERWRITE EXISTING FILES?");
         label(30, 84, tail(path, 44), GOLD, PANEL);
         if (font.depth) label(30, 96, tail(palpath, 44), WHITE, PANEL);
-        label(30, 129, "Y CONFIRM   N OR ESC CANCEL", WHITE, PANEL);
+        modal_button(&modal_ok,"YES [Y]",1);
+        modal_button(&confirm_cancel,"CANCEL [N/ESC]",0);
     } else saved(0);
 }
 static void path_enter(void) {
@@ -400,8 +419,8 @@ static void guarded(byte cmd) {
         mode = DISCARD;
         frame("DISCARD UNSAVED EDITS?");
         label(30, 91, "USE F2 FIRST TO KEEP THESE CHANGES", GOLD, PANEL);
-        suite_button(30,129,84,"YES [Y]",1);
-        suite_button(180,129,112,"CANCEL [N/ESC]",0);
+        modal_button(&modal_ok,"YES [Y]",1);
+        modal_button(&confirm_cancel,"CANCEL [N/ESC]",0);
     } else begin(cmd);
 }
 static void depth_enter(void) {
@@ -414,21 +433,19 @@ static void depth_enter(void) {
     chosen(error);
 }
 static void rgb_draw(void) {
+    static const char *const channels[] = {"R", "G", "B"};
     frame("EDIT RGB565");
-    label(30, 80, "R", rgb_channel == 0 ? GOLD : WHITE, PANEL);
-    label(92, 80, "G", rgb_channel == 1 ? GOLD : WHITE, PANEL);
-    label(154, 80, "B", rgb_channel == 2 ? GOLD : WHITE, PANEL);
-    label(44, 80, decimal(digits, rgb_draft >> 11), WHITE, PANEL);
-    label(106, 80, decimal(digits, (rgb_draft >> 5) & 63), WHITE, PANEL);
-    label(168, 80, decimal(digits, rgb_draft & 31), WHITE, PANEL);
     for (byte i = 0; i < 3; ++i) {
         byte value = i == 0 ? rgb_draft >> 11 : i == 1 ? (rgb_draft >> 5) & 63 : rgb_draft & 31;
-        zui_rect meter = {30 + 62*i,91,50,4};
-        zui_meter(&editor_ui, meter, (word)value * 50 / (i == 1 ? 63 : 31), rgb_channel == i);
+        byte y = 76 + i * 13;
+        zui_rect meter = {48,y,174,7};
+        label(30, y, channels[i], rgb_channel == i ? GOLD : WHITE, PANEL);
+        zui_meter(&editor_ui, meter, (word)value * 174 / (i == 1 ? 63 : 31), rgb_channel == i);
+        label(231, y, decimal(digits, value), WHITE, PANEL);
     }
-    label(30, 101, "LEFT/RIGHT CHANNEL   UP/DOWN VALUE", WHITE, PANEL);
-    suite_button(30,129,84,"OK [ENTER]",1);
-    suite_button(190,129,88,"CANCEL [ESC]",0);
+    label(30, 116, "UP/DOWN CHANNEL   LEFT/RIGHT VALUE", WHITE, PANEL);
+    modal_button(&modal_ok,"OK [ENTER]",1);
+    modal_button(&modal_cancel,"CANCEL [ESC]",0);
 }
 static void exact(void) {
     mode = EXACT;
@@ -448,8 +465,9 @@ static void help(void) {
     label(30, 88, "BACKSPACE CLEAR   I SAMPLE   TAB PALETTE", WHITE, PANEL);
     label(30, 99, "P BANK/PAGE   F4 RGB   F5 EXACT   G GRID", WHITE, PANEL);
     label(30, 110, "F3 GLYPHS   PGUP/PGDN STEP   F10 MENUS", WHITE, PANEL);
-    label(30, 121, "CTRL-Z UNDO   CTRL-Y REDO   ESC RETURN", WHITE, PANEL);
-    label(30, 132, "O OPEN   F2 SAVE   A COPY   Q EXIT", WHITE, PANEL);
+    label(30, 121, "CTRL-Z UNDO   CTRL-Y REDO", WHITE, PANEL);
+    label(30, 132, "O OPEN   F2 SAVE   A SAVE AS", WHITE, PANEL);
+    modal_button(&help_close,"CLOSE",1);
 }
 static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
     ERASE, SAMPLE, UNDO, REDO, BROWSE, APPEND, COLOR, PALPAGE, FOCUS,
@@ -457,11 +475,16 @@ static const byte menu_actions[] = {LIVE, NEW_GAME, OPEN, SAVE, SAVE_AS, QUIT,
 static const char *const menu_labels[] = {"CURRENT VRAM FONT", "NEW GAME FONT", "OPEN...", "SAVE",
     "SAVE A COPY...", "QUIT", "PEN / ERASER", "SAMPLE INK", "UNDO", "REDO", "BROWSE",
     "APPEND BLANK", "RGB565", "NEXT BANK / PAGE", "SWITCH FOCUS", "SHOW GRID", "EXACT COLOR", "HELP"};
+static const char *const menu_shortcuts[] = {
+    0, 0, "O", "F2", "A", "Q", "E", "I", "U", "R",
+    "F3", 0, "F4", "P", "Tab", "G", "F5", "F1"
+};
 static void menu_item(byte index, zui_dropdown_item *item) {
-    item->command = menu_actions[index];
+    byte cmd = menu_actions[index];
+    item->command = cmd;
     item->label = menu_labels[index];
-    item->shortcut = 0;
-    item->checked = 0;
+    item->shortcut = menu_shortcuts[index];
+    item->checked = cmd == GRID ? grid : cmd == ERASE ? eraser : cmd == FOCUS && focus;
 }
 static void menu_restore(const zui_rect *r) {
     video_clip(r->x,r->y,r->w,r->h);
@@ -475,29 +498,59 @@ static void menu_result(byte result) {
     mode = EDIT;
     if (result != ZUI_MENU_CLOSED) command(result);
 }
+static byte paint_pixel(byte x, byte y, byte value, byte cursor) {
+    byte dirty = editor_dirty();
+    if (editor_paint(x, y, value)) {
+        byte color = pixel_color(value);
+        cell(x, y, cursor);
+        span(174 + x, 64 + y, &color, 1);
+        for (byte i = 0; i < 5; ++i)
+            if (i == 2 || glyph == (byte)"AB CD"[i]) span(202 + i * 19 + x, 64 + y, &color, 1);
+        if (dirty != editor_dirty()) dirty_mark();
+        return 1;
+    }
+    return 0;
+}
+
+static void paint_stroke(byte nx, byte ny, byte value) {
+    int x = cx, y = cy;
+    int sx = nx < x ? -1 : 1, sy = ny < y ? -1 : 1;
+    int dx = (nx - x) * sx, dy = -(ny - y) * sy, error = dx + dy;
+    cell(cx, cy, 0);
+    while (x != nx || y != ny) {
+        int step = 2 * error;
+        if (step >= dy) { error += dy; x += sx; }
+        if (step <= dx) { error += dx; y += sy; }
+        if (x != nx || y != ny) paint_pixel(x, y, value, 0);
+    }
+}
+
 static byte mouse_canvas(byte press) {
-    static byte stroke;
+    static byte stroke, linked;
     word x = mouse.x, y = mouse.y;
-    byte next_x, next_y;
-    if (press) stroke = 0;
-    if (!mouse.buttons || mode != EDIT) { stroke = 0; return 0; }
-    if (x < px(0) || x >= px(side()) || y < py(0) || y >= py(height())) return 0;
+    byte next_x, next_y, value;
+    if (press || !mouse.buttons || mode != EDIT) stroke = linked = 0;
+    if (x < px(0) || x >= px(side()) || y < py(0) || y >= py(height()) || mode != EDIT) {
+        linked = 0;
+        return 0;
+    }
     if (press) stroke = mouse.buttons & MOUSE_BTN_RIGHT ? CLEAR : PAINT;
     if (!stroke) return 0;
     next_x = (x - px(0)) / pitch();
     next_y = (y - py(0)) / pitch();
+    value = stroke == CLEAR || eraser ? 0 : ink;
     if (focus) {
         focus = 0;
         swatch(absolute_ink() - swatch_start());
-        if (cx == next_x && cy == next_y) cell(cx, cy, 1);
     }
     if (cx != next_x || cy != next_y) {
-        cell(cx, cy, 0);
+        if (linked) paint_stroke(next_x, next_y, value);
+        else cell(cx, cy, 0);
         cx = next_x;
         cy = next_y;
-        cell(cx, cy, 1);
-    } else if (!press) return 1;
-    command(stroke);
+    } else if (linked) return 1;
+    linked = 1;
+    if (!paint_pixel(cx, cy, value, 1)) cell(cx, cy, 1);
     return 1;
 }
 
@@ -509,7 +562,15 @@ static void mouse_poll(void) {
         word x = mouse.x, y = mouse.y;
         if (mode == MENU)
             menu_result(zui_dropdown_click(&editor_menu, &dropdown, x, y));
-        else if (mode == START && x >= 44 && x < 276 && y >= 56 && y < 120) {
+        else if (mode == EXACT || (mode == HELP && zui_hit(help_close, x, y)))
+            dispatch_key(KB_ESC);
+        else if (mode == FILE_PATH || mode == DEPTH || mode == NOTICE || mode == RGB ||
+                 mode == DISCARD || mode == OVERWRITE) {
+            byte confirm = mode == DISCARD || mode == OVERWRITE;
+            if (zui_hit(modal_ok, x, y)) dispatch_key(confirm ? 'y' : '\n');
+            else if (mode != NOTICE &&
+                     zui_hit(confirm ? confirm_cancel : modal_cancel, x, y)) dispatch_key(KB_ESC);
+        } else if (mode == START && x >= 44 && x < 276 && y >= 56 && y < 120) {
             startup_choice = (y - 56) / 16;
             command(ACCEPT);
         } else if (mode == BROWSER && x >= 16 && x < 304 && y >= 22 && y < 166) {
@@ -564,21 +625,24 @@ static void move(int dx, int dy) {
 static void command(byte cmd) {
     int n;
     if (mode == NOTICE || mode == HELP || mode == EXACT) {
-        if (cmd == CANCEL || cmd == ACCEPT || (mode == EXACT && cmd == EXACT_VIEW)) back();
+        if (cmd == CANCEL || cmd == ACCEPT || (mode == EXACT && cmd == EXACT_VIEW)) {
+            if (mode == EXACT) back();
+            else dismiss();
+        }
         return;
     }
     if (mode == FILE_PATH || mode == DEPTH || mode == DISCARD || mode == OVERWRITE) {
-        if (cmd == CANCEL) back();
+        if (cmd == CANCEL) dismiss();
         return;
     }
     if (mode == RGB) {
-        if (cmd == CANCEL) back();
+        if (cmd == CANCEL) dismiss();
         else if (cmd == ACCEPT) { editor_color(absolute_ink(), rgb_draft); back(); }
-        else if (cmd == RIGHT || cmd == LEFT) { rgb_channel = (rgb_channel + (cmd == RIGHT ? 1 : 2)) % 3; rgb_draw(); }
-        else if (cmd == UP || cmd == DOWN) {
+        else if (cmd == UP || cmd == DOWN) { rgb_channel = (rgb_channel + (cmd == DOWN ? 1 : 2)) % 3; rgb_draw(); }
+        else if (cmd == RIGHT || cmd == LEFT) {
             byte offset = rgb_channel == 0 ? 11 : rgb_channel == 1 ? 5 : 0;
             word mask = rgb_channel == 1 ? 63 : 31;
-            n = ((rgb_draft >> offset) & mask) + (cmd == UP ? 1 : -1);
+            n = ((rgb_draft >> offset) & mask) + (cmd == RIGHT ? 1 : -1);
             if (n >= 0 && n <= (int)mask) rgb_draft = (rgb_draft & ~(mask << offset)) | ((word)n << offset);
             rgb_draw();
         }
@@ -644,20 +708,9 @@ static void command(byte cmd) {
     case LAST: go(font.slots - 1); break;
     case BROWSE: candidate = glyph; mode = BROWSER; browser(); break;
     case CANCEL: if (focus) { focus = 0; canvas(); } break;
-    case PAINT: case CLEAR: {
-        byte dirty = editor_dirty(), value = cmd == CLEAR || eraser ? 0 : ink;
-        if (!focus && editor_paint(cx, cy, value)) {
-            byte color = pixel_color(value);
-            cell(cx, cy, 1);
-            span(174 + cx, 64 + cy, &color, 1);
-            /* The selected glyph appears twice in the right-hand sample.
-             * Editing A, B, C or D also changes its context occurrence. */
-            for (byte i = 0; i < 5; ++i)
-                if (i == 2 || glyph == (byte)"AB CD"[i]) span(202 + i * 19 + cx, 64 + cy, &color, 1);
-            if (dirty != editor_dirty()) dirty_mark();
-        }
+    case PAINT: case CLEAR:
+        if (!focus) paint_pixel(cx, cy, cmd == CLEAR || eraser ? 0 : ink, 1);
         break;
-    }
     case GRID: grid ^= 1; raster_canvas(); break;
     case FOCUS: if (font.depth) { focus ^= 1; cell(cx, cy, 1); palette_panel(); } break;
     case PALPAGE:
@@ -707,7 +760,7 @@ static const byte bindings[][2] = {
 void dispatch_key(byte k) {
     if (k == KB_ESC) { command(CANCEL); return; }
     if (mode == DISCARD || mode == OVERWRITE) {
-        if (k == 'n') back();
+        if (k == 'n') dismiss();
         else if (k == 'y') { if (mode == DISCARD) begin(pending); else saved(1); }
         return;
     }
@@ -718,6 +771,7 @@ void dispatch_key(byte k) {
         else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
         else if (k == '\b') event = ZUI_FORM_BACKSPACE;
         else {
+            if (ctrl) return;
             event = ZUI_FORM_TYPE;
             if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
             else if (shift && k == ';') k = ':';
@@ -737,7 +791,10 @@ void dispatch_key(byte k) {
         draw_depth();
         return;
     }
-    if (ctrl && (k == 'z' || k == 'y')) { command(k == 'z' ? UNDO : REDO); return; }
+    if (ctrl) {
+        if (k == 'z' || k == 'y') command(k == 'z' ? UNDO : REDO);
+        return;
+    }
     for (byte j = 0; j < sizeof(bindings) / sizeof(bindings[0]); ++j)
         if (k == bindings[j][0]) { command(bindings[j][1]); return; }
 }
@@ -756,6 +813,7 @@ static void flush_path(byte input) {
     else if (blank && !was_blank) ++quiet;
     was_blank = blank;
     if (quiet < (shift ? 4 : 2)) return;
+    byte show = mouse.visible;
     zui_mouse_hide(&mouse);
     if (path_submit) { path_submit = 0; path_enter(); }
     else {
@@ -763,9 +821,10 @@ static void flush_path(byte input) {
         if (path_warning) path_message(0);
         zui_form_draw_field(&editor_ui, &path_dialog.form, &path_state, 0);
     }
+    if (show && mode != EXACT && running) zui_mouse_show(&mouse);
 }
 void editor_poll(void) {
-    static byte release;
+    static byte release, enter_down;
     byte keys[64], input = 0;
     word n;
     do {
@@ -776,6 +835,10 @@ void editor_poll(void) {
             byte k = keys[i];
             if (k == KB_RELEASED) { release = 1; continue; }
             if (k == KB_NUMPAD_ENTER) k = '\n';
+            if (k == '\n') {
+                if (!release && enter_down) continue;
+                enter_down = !release;
+            }
             if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) {
                 byte mask = k == KB_LEFT_SHIFT ? 1 : 2;
                 if (release) shift &= ~mask; else shift |= mask;
@@ -793,7 +856,10 @@ void editor_poll(void) {
                 if (deliver) {
                     byte before = mode;
                     zui_mouse_hide(&mouse);
-                    if (mode == FILE_PATH && k == KB_NUMPAD_DOT) k = '.';
+                    if (mode == FILE_PATH || mode == DEPTH) {
+                        if (k == KB_NUMPAD_DOT) k = '.';
+                        else if (k >= KB_NUMPAD_0 && k <= KB_NUMPAD_9) k = '0' + k - KB_NUMPAD_0;
+                    }
                     dispatch_key(k);
                     mode_changed_on_press = before != mode;
                 }
@@ -816,6 +882,7 @@ int main(int argc, char **argv) {
         else {
             strcpy(path, argv[0]);
             pending = OPEN;
+            bits = 1;
             mode = FILE_PATH;
             draw_path();
             path_enter();

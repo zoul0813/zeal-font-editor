@@ -2,6 +2,7 @@
 """Measure native 8bpp edit work and retain original active-screen frames."""
 import argparse
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -49,10 +50,14 @@ def main():
             app.key('ENTER', '_mode', 1, 8)
             app.do('frame 1000000 arcade-8.ppm')
             app.ready()
-            # With the app's mappings visible, check a 2 KiB canary band
-            # below the high stack after the expensive paths in this script.
+            # Place the guard after the linked data, below the high stack.
+            symbols = (ROOT/'bin/zfe.map').read_text()
+            heap = int(re.search(r'^\s*([0-9a-fA-F]+)\s+s__HEAP\b', symbols, re.M)[1], 16)
+            guard = max(0xf000, (heap + 255) & ~255)
             marker = ' 0xa5' * 256
-            addrs = range(0xf000, 0xf800, 256)
+            addrs = range(guard, 0xfc00, 256)
+            assert addrs, (hex(heap), "no room for the stack guard")
+            print(f"Stack guard at {guard:#06x}, {len(addrs) * 256} bytes")
             for addr in addrs:
                 app.do(f'wb {addr:#x}'+marker)
 
@@ -98,6 +103,9 @@ def main():
                 if name == 'edit-menu': damage(baseline, result, (69,0,28,11), (69,12,120,48))
                 if name == 'menu-closed': assert result == baseline
             print('PASS: startup and menu highlight damage bounded; all five dropdowns restore exact canvas')
+            app.key('F1', '_mode', 6, 1)
+            print(f"help close: {measure('ESC', '_mode', 1):,} T-states, dispatch → next poll")
+            assert frame('help-closed') == baseline
             print(f"glyph A → 255: {measure('END', '_glyph', 255):,} T-states, dispatch → next poll")
             assert app.byte('_glyph') == 255
             blank = frame('last-glyph')
@@ -123,7 +131,7 @@ def main():
             for addr in addrs:
                 app.do(f'expect mem {addr:#x}'+marker)
             print(f'Scripted keyboard retries: {app.retries}')
-            print('PASS: 2 KiB stack guard unchanged through cursor, paint, browser and exact view')
+            print('PASS: stack guard unchanged through cursor, paint, browser and exact view')
 
 
 if __name__ == '__main__':
