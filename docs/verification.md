@@ -9,7 +9,7 @@ is included. Hardware has not been tested.
 
 ## Build and run
 
-Use stock `zde --no-tty cmake`, Zeal OS SDK `df2a2759cc` and VideoBoard SDK
+Use stock `zde cmake`, Zeal OS SDK `df2a2759cc` and VideoBoard SDK
 `4583a669ac`. Tests use Zeal Native Emulator `2.0.0-rc2`, `zeal-stage`, Python
 3, Pillow for the SDK comparison, and a host C99 compiler for the format
 tests. Use the supplied `$ZEAL_OS_ROM` and clean `$ZEAL_TF_BASE`. Never pass

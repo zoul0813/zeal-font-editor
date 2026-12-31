@@ -3,7 +3,7 @@
 For this historical preview, use commit `befa711aaf54530579130e42f9ac05b389bcbedc`.
 For the current `zfe` build use `tests/profile.py` instead.
 
-Build with `zde --no-tty cmake` and run `tests/preview.sh preview-output/retest`
+Build with `zde cmake` and run `tests/preview.sh preview-output/retest`
 from the worker shell. Use a fresh output directory. Dependencies: stock Zeal OS
 SDK `df2a2759cc`, VideoBoard SDK `4583a669ac`, `zeal-stage`, `zeal-headless`
 2.0.0-rc2 and Python 3. The pinned ROM must be supplied by `ZEAL_OS_ROM`.

@@ -1,67 +1,80 @@
 # Zeal Font Editor
 
-A native Zeal OS companion to the sprite and tilemap editors. Tested in emulation; hardware acceptance is separate. Keep ample
-free space and back up originals: on the pinned Zeal OS ROM a full TF card
-can interrupt a save without returning an error to the editor.
+Edit the Zeal 8-bit Computer's 8×12 system font or draw 16×16 game glyphs. Save system fonts as `.f12` and game fonts as raw `.zts` tilesets with `.ztp` palettes.
+
+![Editing the Arcade 16 capital A in Zeal Font Editor on the native emulator](examples/editor.png)
+
+## Install and build
+
+With [Zeal Development Environment (ZDE)](https://github.com/zoul0813/zeal-dev-environment) installed, run these commands from the editor checkout:
+
+```sh
+zde deps install zos zvb coreutils zgdk zui
+zde cmake
+```
+
+## Update
+
+From the editor checkout, pull the latest source, sync the dependencies, and rebuild:
+
+```sh
+git pull --ff-only
+zde deps install zos zvb coreutils zgdk zui
+zde cmake
+```
+
+Replace the executable on your TF card with the newly built copy from `bin/`.
 
 ## Run
 
-Unpack the TF-root ZIP to a writable TF. In ZShell run
-`T:/zfe.bin` (substitute the mounted TF drive letter). This is an application,
-not firmware. The ZIP includes the [keyboard guide](docs/tf-guide.txt), Arcade
-16's editable source and a 1bpp `.zts`/`.ztp` sample, also checked in under
-[`examples/`](examples/). When opening `arcade16.zts`, choose 1bpp and leave
-the palette path blank to use `arcade16.ztp` beside it. At launch, use Up/Down
-and Enter, or Esc to return to ZShell. Pass a path to open a file at launch,
-for example `T:/zfe.bin T:/font.f12`. A `.zts` path opens the palette and
-depth prompts.
+Copy `bin/zfe.bin` and the [Arcade 16 example files](examples/) (`arcade16.zts` and `arcade16.ztp`) to the same directory on a writable TF card. In ZShell, change to that directory and run:
+
+```sh
+./zfe.bin arcade16.zts
+```
+
+Use the matching palette and select **1 BPP**. Paint with **Space** or browse glyphs with **F3**. Launch without an argument to choose **Current VRAM Font**, **New Game Font**, or **Open**. You can also pass an `.f12` path at launch. See the [keyboard guide](docs/tf-guide.txt) for the full controls.
+
+## Controls
+
+Press **F10** to open the menus and **F1** for help. Use the arrow keys and Enter to choose a command, or click with a ZealOS `#MOUS` mouse. Use **F2** to save, **A** to save a copy, and **Q** to quit.
+
+- **Arrows** move the cursor. **Space** paints and **Backspace** erases.
+- **Page Up / Page Down** step through glyphs. **F3** opens the glyph browser.
+- **F4** edits colors and **F5** previews the exact palette.
+- **U / R** undo or redo up to 20 pixel and palette edits.
+- **Glyph → Append Blank** adds a game glyph at the end and keeps existing slot numbers.
+
+## File formats
 
 - **Current VRAM Font:** edits a copy of the live 256-glyph font, without
   changing the live font. `.f12` is 8×12, 1bpp with the leftmost pixel at MSB.
   A nonempty short file of whole glyphs overlays the captured prefix; exports
   are always 3,072 bytes and load with coreutils `setfont`.
 - **New Game Font:** Arcade 16 is 16×16, with printable ASCII at its byte IDs
-  and other slots blank. Index 0 is the starter background. Edit the source
-  in `assets/arcade16.txt`; regenerate with `tools/starter.py` (see `--help`).
-  Open raw uncompressed `.zts` by selecting its depth: 32/64/128/256 bytes
-  per glyph at 1/2/4/8bpp. The respective slot limits are 512/512/512/256.
-  1/2bpp target SDK tools; 4/8bpp also open in the pinned companion editors.
+  and other slots blank. Index 0 is the starter background. See the
+  [Arcade 16 source](assets/README.md) to edit the starter artwork.
+- **Raw game fonts:** select the depth when opening an uncompressed `.zts`.
+  At 1, 2, 4, and 8bpp, each glyph takes 32, 64, 128, and 256 bytes,
+  respectively. Up to 512 glyphs fit at 1, 2, and 4bpp, or 256 at 8bpp.
+  Sprite Editor and Tilemap Editor open 4bpp and 8bpp tilesets.
 - `.ztp` is little-endian RGB565. Accept a blank path for same-stem lookup,
   or select a different palette. Missing entries use defaults; editing a
   missing entry explicitly extends the stored palette. At 4bpp, bank
   selection changes preview/edit colors without remapping the tile data.
-- F3 browses glyphs, Space paints and F2 saves. F1 opens help. Open menus
-  with F10 or click a tab with a ZealOS `#MOUS` mouse. Undo/redo tracks
-  the last 20 pixel/palette edits. An append does not shift existing slots.
-- Overwrite requires confirmation. The editor keeps recovery copies before
-  replacing originals; paired ZTS/ZTP writes are not atomic. An existing
-  `.b12`, `.bts` or `.btp` stops overwrite; the guide explains recovery.
 
-## Build and verify
+## Save and recovery
 
-From the checkout run `zde --no-tty cmake`. This uses stock Zeal OS SDCC/CMake
-and the ZVB SDK. The executable and linker map are `bin/zfe.bin` and
-`bin/zfe.map`. Files named `fonttest` and `filetest` are diagnostics only.
-See [engineering verification](docs/verification.md) for the commands and the
-full-media failure reproduction. See [native preview](docs/native-preview.md)
-for the earlier interaction-only milestone.
+Overwrite requires confirmation. The editor keeps recovery copies before
+replacing originals. The tileset and palette are written separately. An existing
+`.b12`, `.bts` or `.btp` blocks overwrite. Back up originals and leave space
+for recovery files. Some ZealOS builds can hang during a save if the TF card
+fills up. See [verification](docs/verification.md) for the affected ROM and
+reproduction details.
 
-### Shared Zeal UI build (LAB-84)
+## Test
 
-In ZDE with the Zeal OS and VideoBoard SDKs installed, install ZUI through
-the Software Collection and build from this editor's root:
-
-```sh
-zde --no-tty deps install zui
-zde --no-tty cmake
-```
-
-See the [Software Collection setup](https://github.com/zoul0813/zeal-ui-lib/blob/main/docs/suite-build.md).
-ZDE sets `ZUI_PATH`; no manual path configuration is needed.
-
-The editor discovers `ZUI::Core` and `ZUI::SuiteTheme` through CMake.
-There is no source copy and no build-time dependency fetch. UI palette indices and
-bitmap display are separate from the serialized document and its palette.
+See [verification](docs/verification.md) for format checks, emulator tests, and the TF package workflow.
 
 ## License
 
