@@ -1,5 +1,5 @@
 #include "suite_ui.h"
-#include "zeal_ui_suite.h"
+#include "zeal_ui_dark.h"
 static void suite_init(void);
 #include "video.h"
 #include "window.h"
@@ -74,7 +74,7 @@ void video_palette(const word *colors, byte exact) {
     window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET, (void *)colors, 512, 1);
     for (word i = 0; i < 256; ++i) display_index[i] = i;
     if (exact) return;
-    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)zui_suite_theme.rgb565, sizeof(zui_suite_theme.rgb565), 1);
+    window_copy(VIDEO_PAGE, VID_MEM_PALETTE_OFFSET + 2 * BG, (void *)zui_dark_theme.rgb565, sizeof(zui_dark_theme.rgb565), 1);
     for (word i = BG; i < 256; ++i) {
         word best = 65535;
         for (word j = 0; j < BG; ++j) {
@@ -126,7 +126,7 @@ static void adapter_frame(void *target, word x, word y, word w, word h, byte ink
     if (w > 1) box(x + w - 1, y + 1, 1, h - 2, ink);
 }
 static const zui_renderer adapter = {adapter_fill, adapter_write, adapter_frame};
-static void suite_init(void) { zui_init(&editor_ui, &zui_suite_theme, &adapter, 0, 320, 200, line, 320); }
+static void suite_init(void) { zui_init(&editor_ui, &zui_dark_theme, &adapter, 0, 320, 200, line, 320); }
 void label(uint16_t x, uint8_t y, const char *s, byte ink, byte paper) {
     zui_label(&editor_ui, x, y, s, ink, paper);
 }
