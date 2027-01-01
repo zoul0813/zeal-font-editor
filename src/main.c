@@ -1,5 +1,6 @@
 #include "suite_ui.h"
 #include "video.h"
+#include "zeal_ui_keyboard.h"
 #include "zeal_ui_mouse.h"
 #include "zeal_ui_form.h"
 #include <zvb_hardware.h>
@@ -15,7 +16,7 @@ byte mode, bits, field, palette_page, cx; /* Link-visible for native workflow as
 byte startup_choice; /* Native keyboard regression checkpoint. */
 zui_dropdown dropdown;
 static zui_mouse mouse;
-static byte ink = 1, pending, shift, ctrl;
+static byte ink = 1, pending;
 static byte rgb_channel, last_press, idle_polls, mode_changed_on_press;
 static word rgb_draft, candidate;
 static const char *message;
@@ -23,7 +24,8 @@ static char digits[4];
 static char filename[PATH_MAX], palname[PATH_MAX], path[PATH_MAX], palpath[PATH_MAX];
 static zui_text_dialog path_dialog;
 static zui_form_state path_state;
-static byte path_dirty, path_submit, path_warning, caps_lock, caps_down;
+static byte path_dirty, path_submit, path_warning;
+static zui_keyboard keyboard;
 static byte thumb[ZTS_PIXELS];
 
 enum { START, EDIT, BROWSER, EXACT, RGB, MENU, HELP, FILE_PATH, DEPTH, NOTICE, DISCARD, OVERWRITE };
@@ -410,7 +412,6 @@ static void begin(byte cmd) {
     path[0] = palpath[0] = 0;
     suggest_path(cmd);
     mode = FILE_PATH;
-    shift = 0;
     draw_path();
 }
 static void guarded(byte cmd) {
@@ -768,14 +769,12 @@ void dispatch_key(byte k) {
         byte event, result;
         if (path_submit) return;
         if (k == '\n') event = ZUI_FORM_ENTER;
-        else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
+        else if (k == KB_DELETE || (k == 'u' && (keyboard.modifiers & ZUI_KEY_CTRL))) event = ZUI_FORM_CLEAR;
         else if (k == '\b') event = ZUI_FORM_BACKSPACE;
         else {
-            if (ctrl) return;
+            if (keyboard.modifiers & ZUI_KEY_CTRL) return;
             event = ZUI_FORM_TYPE;
-            if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
-            else if (shift && k == ';') k = ':';
-            else if (shift && k == '-') k = '_';
+            k = zui_keyboard_text(&keyboard, k);
         }
         result = zui_form_key(&path_dialog.form, &path_state, event, k);
         if (result == ZUI_FORM_ACCEPT) path_submit = 1;
@@ -783,6 +782,7 @@ void dispatch_key(byte k) {
         return;
     }
     if (mode == DEPTH) {
+        k = zui_keyboard_keypad(k);
         if (k == '\n') { depth_enter(); return; }
         if (k == '1' || k == '2' || k == '4' || k == '8') bits = k - '0';
         else if (k == KB_RIGHT_ARROW || k == KB_DOWN_ARROW) bits = bits == 8 ? 1 : bits << 1;
@@ -791,7 +791,7 @@ void dispatch_key(byte k) {
         draw_depth();
         return;
     }
-    if (ctrl) {
+    if (keyboard.modifiers & ZUI_KEY_CTRL) {
         if (k == 'z' || k == 'y') command(k == 'z' ? UNDO : REDO);
         return;
     }
@@ -812,7 +812,7 @@ static void flush_path(byte input) {
     if (input) quiet = 0;
     else if (blank && !was_blank) ++quiet;
     was_blank = blank;
-    if (quiet < (shift ? 4 : 2)) return;
+    if (quiet < ((keyboard.modifiers & ZUI_KEY_SHIFT) ? 4 : 2)) return;
     byte show = mouse.visible;
     zui_mouse_hide(&mouse);
     if (path_submit) { path_submit = 0; path_enter(); }
@@ -824,7 +824,7 @@ static void flush_path(byte input) {
     if (show && mode != EXACT && running) zui_mouse_show(&mouse);
 }
 void editor_poll(void) {
-    static byte release, enter_down;
+    static byte enter_down;
     byte keys[64], input = 0;
     word n;
     do {
@@ -832,21 +832,13 @@ void editor_poll(void) {
         if (read(DEV_STDIN, keys, &n)) { running = 0; return; }
         if (n) input = 1;
         for (word i = 0; i < n && running; ++i) {
-            byte k = keys[i];
-            if (k == KB_RELEASED) { release = 1; continue; }
-            if (k == KB_NUMPAD_ENTER) k = '\n';
+            byte k = zui_keyboard_feed(&keyboard, keys[i]);
+            if (!k) continue;
             if (k == '\n') {
-                if (!release && enter_down) continue;
-                enter_down = !release;
+                if (!keyboard.released && enter_down) continue;
+                enter_down = !keyboard.released;
             }
-            if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) {
-                byte mask = k == KB_LEFT_SHIFT ? 1 : 2;
-                if (release) shift &= ~mask; else shift |= mask;
-            } else if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL) ctrl = !release;
-            else if (k == KB_CAPS_LOCK) {
-                if (!release && !caps_down) caps_lock ^= 1;
-                caps_down = !release;
-            } else if (release) { if (k == last_press) last_press = 0; }
+            if (keyboard.released) { if (k == last_press) last_press = 0; }
             else {
                 /* A held confirmation must not become text or accept a second prompt. */
                 byte deliver = k != last_press || (mode != FILE_PATH && idle_polls == 255) ||
@@ -856,15 +848,10 @@ void editor_poll(void) {
                 if (deliver) {
                     byte before = mode;
                     zui_mouse_hide(&mouse);
-                    if (mode == FILE_PATH || mode == DEPTH) {
-                        if (k == KB_NUMPAD_DOT) k = '.';
-                        else if (k >= KB_NUMPAD_0 && k <= KB_NUMPAD_9) k = '0' + k - KB_NUMPAD_0;
-                    }
                     dispatch_key(k);
                     mode_changed_on_press = before != mode;
                 }
             }
-            release = 0;
         }
     } while (n && running && mode == FILE_PATH);
     if (!input && idle_polls < 255) ++idle_polls;
